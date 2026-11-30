@@ -39,18 +39,21 @@ async def internal(make_client):
     ("AS01", "detector", "watch", ["DETECTOR-CONSECUTIVE-WARNING"] * 2),
     ("AS03", "detector", "inspect", ["DETECTOR-CONSECUTIVE-ALARM",
                                      "DETECTOR-CONSECUTIVE-WARNING"]),
-    ("AS06", "general", "inspect", ["BACKUP-RUNTIME-DROP", "BACKUP-ON-BATTERY",
+    # full stations (deviceCode stationN): battery voltage and mains state, no charging state
+    ("AS02", "general", "inspect", ["BACKUP-VOLTAGE-ALARM", "BACKUP-ON-BATTERY",
                                     "BACKUP-VOLTAGE-LOW"]),
-    ("AS06", "detector", "watch", ["DETECTOR-RAIN-CORRELATION"]),
-    ("AS12", "detector", "watch", ["DETECTOR-RAIN-CORRELATION"]),
-    ("AS08", "detector", "inspect", ["DETECTOR-DEVICE-FAULT"]),
-    ("AS04", "detector", "watch", ["DETECTOR-STUCK-READING"]),
-    ("BS11", "backup_power", "watch", ["BACKUP-SLOW-RECHARGE"]),
-    ("AS05", "backup_power", "watch", ["BACKUP-VOLTAGE-LOW", "BACKUP-VOLTAGE-DROP-ON-AC"]),
+    ("AS02", "detector", "normal", []),
+    # charger fault: one drop on mains; the recharge settling back to float is not a drop
+    ("BS03", "backup_power", "watch", ["BACKUP-VOLTAGE-LOW", "BACKUP-VOLTAGE-DROP-ON-AC"]),
+    ("BS01", "general", "normal", []),
+    ("BS02", "detector", "normal", []),              # offline 3 h: data limitation only
+    # 高温堆 / 华能 stations: one dose-rate reading, local rain, no backup power
+    ("AS12", "general", "watch", ["DETECTOR-RAIN-CORRELATION"]),
+    ("AS11", "general", "inspect", ["DETECTOR-DEVICE-FAULT"]),
+    ("BS14", "detector", "watch", ["DETECTOR-STUCK-READING"]),
     ("BS13", "detector", "insufficient_data", []),   # no data at all
     ("AS13", "detector", "insufficient_data", []),   # thresholds not configured
-    ("BS02", "detector", "normal", []),              # offline 3 h: data limitation only
-    ("AS02", "general", "normal", []),
+    ("HN01", "general", "normal", []),
 ])
 async def test_scenario(internal, store, site, kind, level, rules):
     res = await analyse(internal, store, site, kind)
@@ -71,13 +74,15 @@ async def test_scenario(internal, store, site, kind, level, rules):
 
 
 async def test_finding_fields(internal, store):
-    res = await analyse(internal, store, "AS06", "backup_power")
+    res = await analyse(internal, store, "AS02", "backup_power")
     f = res["findings"][0]
-    assert f == {**f, "rule_id": "BACKUP-RUNTIME-DROP", "code": "backup.runtime_drop",
-                 "severity": "inspect", "metric": "runtime_hours", "observed": 18.0,
-                 "baseline": 24.0, "change_percent": -25.0}
-    assert "/" in f["window"] and f["source_refs"][0].startswith("ts:AS06:AS06-BAT-01:")
-    assert [a["action_code"] for a in res["actions"]][0] == "backup.check_charging_path"
+    assert f == {**f, "rule_id": "BACKUP-VOLTAGE-ALARM", "code": "backup.voltage_below_alarm",
+                 "severity": "inspect", "metric": "battery_voltage", "baseline": 11.2}
+    assert f["observed"] < 11.2 and f["change_percent"] < 0
+    assert "/" in f["window"] and f["source_refs"][0].startswith("ts:AS02:AS02-BAT-01:")
+    assert [a["action_code"] for a in res["actions"]][0] == "backup.check_mains_supply"
+    # the feed has no charging state or runtime: no limitation for what is not monitored
+    assert res["limitations"] == []
     snap = res["data_snapshot"]
     assert snap["sample_count"] == 1440 and snap["completeness"] == 1.0
     assert snap["missing_rate"] == 0.0 and snap["data_as_of"]
@@ -87,8 +92,21 @@ async def test_limitations(internal, store):
     res = await analyse(internal, store, "BS02", "detector")
     assert res["limitations"][0]["code"] == "detector.offline"
     assert "离线" in res["limitations"][0]["text"]
-    res = await analyse(internal, store, "AS11", "detector")
+    res = await analyse(internal, store, "BS12", "detector")
     assert res["limitations"][0]["code"] == "detector.calibration_expired"
+
+
+async def test_stations_without_backup_power(internal, store):
+    """高温堆 / 华能 stations send no battery data: general = detector only, and an explicit
+    backup-power analysis or battery equipment is refused."""
+    res = await analyse(internal, store, "BS11", "general")
+    assert res["health_level"] == "normal" and res["limitations"] == []
+    r = await internal.post("/maintenance/analyses", json=request(store, "BS11", "backup_power"))
+    assert r.status_code == 422 and r.json()["code"] == "no_backup_power"
+    r = await internal.post("/maintenance/analyses", json={
+        **request(store, "BS11", "general"), "equipment_ids": ["BS11-BAT-01"],
+        "analysis_id": "bs11-bat"})
+    assert r.status_code == 404 and r.json()["code"] == "equipment_not_found"
 
 
 async def test_idempotency(internal, store):
@@ -159,17 +177,17 @@ async def test_work_order_copy_and_history_rule(internal, store):
 
 
 async def test_narrator_model_chooses_primary(make_client, store):
-    facts_ok = {"explanation": "AS06 备电参考续航 18.0 小时，较基线 24.0 小时下降约 25%，"
-                               "外部供电已中断约 5.0 小时，应先核查供电恢复情况。",
-                "primary_action": "backup.check_mains_supply"}
+    facts_ok = {"explanation": "AS02 外部供电已中断约 5.0 小时，电压低于报警值 11.2 V，"
+                               "应先核查供电恢复情况。",
+                "primary_action": "backup.capacity_test"}
     client, llm = await make_client([
         AIMessage(content=json.dumps({**facts_ok, "explanation": "续航下降 33%"},
                                      ensure_ascii=False)),       # unsupported number -> retry
         AIMessage(content=json.dumps(facts_ok, ensure_ascii=False))])
     client.base_url = "http://t/internal/v1"
-    res = await analyse(client, store, "AS06", "backup_power", analysis_id="narr")
+    res = await analyse(client, store, "AS02", "backup_power", analysis_id="narr")
     assert res["explanation_source"] == "model" and res["explanation"] == facts_ok["explanation"]
-    assert [a["action_code"] for a in res["actions"]][0] == "backup.check_mains_supply"
+    assert [a["action_code"] for a in res["actions"]][0] == "backup.capacity_test"
     assert [a["priority"] for a in res["actions"]] == ["primary", "secondary", "secondary"]
     assert "数值 33 无事实支持" in llm.calls[1]["messages"][-1].content
     assert '"candidate_actions"' in llm.calls[0]["messages"][1].content
@@ -180,7 +198,7 @@ async def test_narrator_fallback_and_insufficient_data(make_client, store):
                                      AIMessage(content='{"explanation": "x", '
                                                        '"primary_action": "made.up"}')])
     client.base_url = "http://t/internal/v1"
-    res = await analyse(client, store, "AS08", "detector", analysis_id="fb")
+    res = await analyse(client, store, "AS11", "detector", analysis_id="fb")
     assert res["explanation_source"] == "template"
     assert res["actions"][0]["action_code"] == "detector.fault_diagnosis"  # catalogue order
     calls = len(llm.calls)
@@ -202,7 +220,7 @@ def test_narration_validation():
 
 
 def work_order(event_id: str, updated_at: str = "2026-11-25T08:00:00+08:00", **kw) -> dict:
-    return {"event_id": event_id, "site_id": "AS06", "equipment_id": "AS06-BAT-01",
+    return {"event_id": event_id, "site_id": "AS02", "equipment_id": "AS02-BAT-01",
             "risk_type": "backup_power", "health_level": "inspect", "status": "pending",
             "triggered_at": "2026-11-25T06:00:00+08:00", "analysis_id": "ma-rv",
             "ai_result": {"explanation": "参考续航下降"}, "updated_at": updated_at, **kw}
@@ -234,7 +252,7 @@ async def test_review_endpoint(internal):
     assert wo["review"]["outcome"] == "needs_revision"
     assert wo["review"]["archived_at"] == "2026-11-26T10:00:00+08:00"
     assert wo["updated_at"] == "2026-11-26T15:00:00+08:00"
-    listed = (await internal.get("/maintenance/work-orders", params={"site_id": "AS06"})).json()
+    listed = (await internal.get("/maintenance/work-orders", params={"site_id": "AS02"})).json()
     assert [w["event_id"] for w in listed["items"]] == ["rv-1"]
 
     # an explicit archived_at replaces it

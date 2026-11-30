@@ -163,9 +163,13 @@ class MaintenanceService:
             raise AnalysisError(404, "equipment_not_found",
                                 f"unknown equipment {sorted(want - known)} at {st.station_id}")
         detectors = [d for d in st.active_devices() if not want or d.device_id in want]
-        backup = req.analysis_type in ("backup_power", "general") and \
+        # stations whose feed has no battery data: general = detectors only
+        backup = st.has_backup_power and req.analysis_type in ("backup_power", "general") and \
             (not want or st.backup_power_id in want or req.analysis_type == "general")
         if req.analysis_type == "backup_power":
+            if not st.has_backup_power:
+                raise AnalysisError(422, "no_backup_power",
+                                    f"{st.station_id} has no monitored backup power")
             detectors = []
         if req.analysis_type == "detector":
             backup = False

@@ -56,6 +56,7 @@ from app.stations.model import (
     Metric,
     Station,
 )
+from app.stations.store import load_directory
 from app.timeseries.iotdb import Measurement
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,10 @@ class ChannelTarget(BaseModel):
     metric: Metric
     # vendor value -> stored value (normal|h1|h2|fault|offline for statuses, on/off for flags)
     codes: dict[str, str] | None = None
+    # the channel's `status` text -> stored value (e.g. 正常 -> normal); used before `codes`
+    texts: dict[str, str] | None = None
+    # unit assumed when the channel's `unit` is empty (dose rates: nGy/h | μGy/h | mGy/h)
+    default_unit: str | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "ChannelTarget":
@@ -90,6 +95,8 @@ class GhmesProfile(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     topic: str = "ghmes/signal"
+    # main server heartbeat {"name", "running", "timestamp"}; stored as _sys.ghmes.*
+    status_topic: str | None = "ghmes/server/status"
     timezone: str | None = None
     station_systems: list[str] = Field(default_factory=lambda: ["固定子站"])
     station_map: dict[str, str] = Field(default_factory=dict)  # signalCode -> station id
@@ -98,6 +105,9 @@ class GhmesProfile(BaseModel):
         "detector": "{site}-DET-01", "backup_power": "{site}-BAT-01",
         "environment": "{site}-ENV-01"})
     channels: dict[str, list[ChannelTarget]] = Field(default_factory=dict)
+    # deviceCode -> fieldName -> targets, before `channels`: the same fieldName can mean
+    # something else on another device (gwd's gamma_avg is its only dose-rate reading)
+    device_channels: dict[str, dict[str, list[ChannelTarget]]] = Field(default_factory=dict)
     ignore_fields: list[str] = Field(default_factory=list)
     auxiliary: dict[str, AuxiliaryRoute] = Field(default_factory=dict)
     comm_ok: list[str] = Field(default_factory=lambda: ["通讯正常", "正常", "在线"])
@@ -127,9 +137,21 @@ def _code_key(value: Any) -> str:
     return str(value)
 
 
+HEARTBEAT_SITE, HEARTBEAT_DEVICE = "_sys", "ghmes"
+_BIZ = {"vehicle": "环境监测车", "weather_tower": "气象塔", "sampler": "废液采样站"}
+
+
 class GhmesFormat:
-    def __init__(self, profile: GhmesProfile, timezone: str = "Asia/Shanghai") -> None:
+    def __init__(self, profile: GhmesProfile, timezone: str = "Asia/Shanghai",
+                 stations: list[Station] | None = None,
+                 auxiliary: list[AuxiliarySource] | None = None) -> None:
+        """`stations` / `auxiliary` (STATIONS_FILE) identify signals by their signal_code."""
         self.profile = profile
+        self._station_codes = {s.signal_code: s.station_id for s in stations or []
+                               if s.signal_code}
+        self._aux_codes = {a.signal_code: AuxiliaryRoute(source_id=a.source_id,
+                                                         equipment_id=a.equipment_id)
+                           for a in auxiliary or [] if a.signal_code}
         self.tz = ZoneInfo(profile.timezone or timezone)
         self._pattern = re.compile(profile.station_id_pattern)
         self._ok = {s.strip() for s in profile.comm_ok}
@@ -139,20 +161,25 @@ class GhmesFormat:
         self._reported: set[str] = set()
 
     @classmethod
-    def from_file(cls, path: Path, timezone: str = "Asia/Shanghai") -> "GhmesFormat":
+    def from_file(cls, path: Path, timezone: str = "Asia/Shanghai",
+                  stations_file: Path | None = None) -> "GhmesFormat":
         if not path.is_file():
             raise FileNotFoundError(f"ghmes profile not found: {path} (INGEST_GHMES_FILE)")
+        stations, auxiliary = load_directory(stations_file) if stations_file else ([], [])
         return cls(GhmesProfile.model_validate(json.loads(path.read_text(encoding="utf-8"))),
-                   timezone)
+                   timezone, stations, auxiliary)
 
     @classmethod
     def from_settings(cls, s: Settings) -> "GhmesFormat":
-        return cls.from_file(s.ingest_ghmes_file, s.analysis_timezone)
+        return cls.from_file(s.ingest_ghmes_file, s.analysis_timezone, s.stations_file)
 
     # -- parsing -------------------------------------------------------------------------------
 
     def parse(self, message: RawMessage) -> list[Measurement]:
         self.last_sequence = None
+        status_topic = self.profile.status_topic
+        if status_topic and _topic_matches(status_topic, message.topic):
+            return self._heartbeat(message)
         if not _topic_matches(self.profile.topic, message.topic):
             raise Rejected("bad_topic", message.topic[:100])
         try:
@@ -175,6 +202,20 @@ class GhmesFormat:
         self.partial_rejections.update(errors)
         return out
 
+    def _heartbeat(self, message: RawMessage) -> list[Measurement]:
+        """ghmes/server/status: {"name": "GHMES-Server", "running": true, "timestamp": ...}.
+        Kept as _sys.ghmes.server_running (1 / 0); it does not move the data watermark."""
+        try:
+            body = json.loads(message.payload)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise Rejected("bad_payload", "not JSON") from exc
+        if not isinstance(body, dict) or "running" not in body:
+            raise Rejected("bad_payload", "heartbeat without running")
+        t = self._time(body.get("timestamp"))
+        running = body["running"] is True or str(body["running"]).lower() in ("true", "1")
+        return [Measurement(HEARTBEAT_SITE, HEARTBEAT_DEVICE, "server_running", t,
+                            ON if running else OFF)]
+
     def _time(self, raw: Any) -> datetime:
         if isinstance(raw, str) and raw.strip() and not raw.strip().isdigit():
             try:
@@ -196,6 +237,10 @@ class GhmesFormat:
             raise Rejected("bad_payload", "channels is not a list")
         code, biz = str(sig.get("signalCode") or ""), str(sig.get("bizSystem") or "")
         p = self.profile
+        if code in self._station_codes:  # STATIONS_FILE signal_code
+            return self._station(self._station_codes[code], t, channels)
+        if code in self._aux_codes:
+            return self._auxiliary(self._aux_codes[code], t, channels)
         if code in p.station_map:
             return self._station(p.station_map[code], t, channels)
         route = p.auxiliary.get(code)
@@ -230,13 +275,25 @@ class GhmesFormat:
                            "`channels` in INGEST_GHMES_FILE to store it", field,
                            str(ch.get("label") or "")[:40], ch.get("unit"))
 
-    def _value(self, target: ChannelTarget, raw: Any, unit: Any) -> float:
+    def _value(self, target: ChannelTarget, raw: Any, unit: Any, text: Any = None) -> float:
+        label = str(text or "").strip()
+        if target.texts and label in target.texts:  # e.g. status "正常"
+            return convert(target.metric.value, target.texts[label], None)
         if target.codes is not None:
             mapped = target.codes.get(_code_key(raw))
             if mapped is None:
                 raise Rejected("unknown_code", f"{target.metric}={raw}"[:40])
             return convert(target.metric.value, mapped, None)
+        if unit in (None, "") and target.default_unit:
+            unit = target.default_unit
         return convert(target.metric.value, raw, unit)
+
+    def targets(self, device: str, field: str) -> list[ChannelTarget] | None:
+        """How a field of a device is stored: device_channels first, then channels."""
+        per_device = self.profile.device_channels.get(device)
+        if per_device is not None and field in per_device:
+            return per_device[field]
+        return self.profile.channels.get(field)
 
     def _station(self, site: str, t: datetime, channels: list) -> list[Measurement]:
         p = self.profile
@@ -248,7 +305,7 @@ class GhmesFormat:
                 self.partial_rejections["bad_channel"] += 1
                 continue
             field = str(ch.get("fieldName") or "")
-            targets = p.channels.get(field)
+            targets = self.targets(str(ch.get("deviceCode") or ""), field)
             if targets is None:
                 if field not in p.ignore_fields:
                     self._unmapped(field, ch)
@@ -268,7 +325,8 @@ class GhmesFormat:
                     continue
                 try:
                     out.append(Measurement(site, eq[target.unit], target.metric.value, t,
-                                           self._value(target, value, ch.get("unit"))))
+                                           self._value(target, value, ch.get("unit"),
+                                                       ch.get("status"))))
                 except Rejected as exc:
                     self.partial_rejections[exc.reason] += 1
         if "detector" in comm:
@@ -309,10 +367,26 @@ class GhmesFormat:
 
     # -- encoding (simulator / tests) --------------------------------------------------------
 
+    def _channel_maps(self, station: Station) -> list[tuple[str, dict[str, list[ChannelTarget]]]]:
+        """(deviceCode, fieldName -> targets) for the fields the station sends (its `feed`),
+        or every mapped field from one device when the feed is not described."""
+        if not station.feed:
+            return [(f"station-{station.station_id}", self.profile.channels)]
+        return [(d, {f: ts for f in fields if (ts := self.targets(d, f)) is not None})
+                for d, fields in station.feed.items()]
+
+    @staticmethod
+    def _reverse(mapping: dict[str, str] | None, metric: str, stored: float) -> str | None:
+        for k, v in (mapping or {}).items():
+            if convert(metric, v, None) == stored:
+                return k
+        return None
+
     def encode_signal(self, station: Station, time: datetime,
                       readings: list[tuple[str, dict[str, Any], dict[str, str]]]) -> dict:
         """One station signal from simulated readings (equipment id, points, units), using
-        the profile backwards. Metrics without a channel in the profile are not sent."""
+        the profile backwards for the station's feed_devices. Metrics without a channel for
+        those devices are not sent (as in the real feed)."""
         p = self.profile
         by_kind: dict[str, dict[str, Any]] = {}
         units: dict[str, str] = {}
@@ -326,36 +400,44 @@ class GhmesFormat:
                                                                          "False", "false")
         ok_text = p.comm_ok[0] if p.comm_ok else ""
         fault_text = p.comm_fault[0] if p.comm_fault else ""
-        site_code = next((c for c, s in p.station_map.items() if s == station.station_id),
-                         f"sig-{station.station_id}")
-        channels = []
-        for field, targets in p.channels.items():
-            for target in targets:
-                points = by_kind.get(target.unit)
-                if points is None:
+        site_code = station.signal_code or next(
+            (c for c, s in p.station_map.items() if s == station.station_id),
+            f"sig-{station.station_id}")
+        channels: list[dict] = []
+        sent: set[str] = set()
+        for device, mapping in self._channel_maps(station):
+            for field, targets in mapping.items():
+                if field in sent:
                     continue
-                down = target.unit == "detector" and det_down
-                metric = target.metric.value
-                if not down and metric not in points:
-                    continue
-                value: Any = 0
-                if not down:
-                    value = points[metric]
-                    if target.codes is not None:
-                        stored = convert(metric, value, None)
-                        value = next((int(k) if k.lstrip("-").isdigit() else k
-                                      for k, v in target.codes.items()
-                                      if convert(metric, v, None) == stored), None)
-                        if value is None:
-                            continue
-                channels.append({
-                    "deviceCode": f"station-{station.station_id}",
-                    "deviceName": f"{station.station_id}-{station.name}",
-                    "channelNo": len(channels) + 1, "alias": "", "label": field,
-                    "fieldName": field, "kind": "status" if target.codes is not None
-                    else "value", "unit": units.get(metric, ""), "value": value,
-                    "status": "", "commStatus": fault_text if down else ok_text})
-                break
+                for target in targets:
+                    points = by_kind.get(target.unit)
+                    if points is None:
+                        continue
+                    down = target.unit == "detector" and det_down
+                    metric = target.metric.value
+                    if not down and metric not in points:
+                        continue
+                    value: Any = 0
+                    text = ""
+                    if not down:
+                        value = points[metric]
+                        if target.codes is not None or target.texts is not None:
+                            stored = convert(metric, value, None)
+                            code = self._reverse(target.codes, metric, stored)
+                            text = self._reverse(target.texts, metric, stored) or ""
+                            if code is None and not text:
+                                continue
+                            value = int(code) if code and code.lstrip("-").isdigit() \
+                                else (code if code is not None else 0)
+                    channels.append({
+                        "deviceCode": device,
+                        "deviceName": f"{station.station_id}-{station.name}",
+                        "channelNo": len(channels) + 1, "alias": "", "label": field,
+                        "fieldName": field, "kind": "status" if target.codes or target.texts
+                        else "value", "unit": units.get(metric, ""), "value": value,
+                        "status": text, "commStatus": fault_text if down else ok_text})
+                    sent.add(field)
+                    break
         return {"signalCode": site_code, "signalName": f"{station.station_id}-{station.name}",
                 "bizSystem": p.station_systems[0] if p.station_systems else "固定子站",
                 "dataTime": time.astimezone(self.tz).strftime("%Y-%m-%d %H:%M:%S"),
@@ -363,18 +445,20 @@ class GhmesFormat:
 
     def encode_auxiliary(self, source: AuxiliarySource, time: datetime,
                          values: dict[str, float]) -> dict | None:
-        key = next((k for k, r in self.profile.auxiliary.items()
-                    if r.source_id == source.source_id), None)
-        if key is None:  # the profile does not route this source: nothing to send
+        key = source.signal_code or next((k for k, r in self.profile.auxiliary.items()
+                                          if r.source_id == source.source_id), None)
+        if key is None:  # neither a signal_code nor a profile route: nothing to send
             return None
         ok_text = self.profile.comm_ok[0] if self.profile.comm_ok else ""
-        channels = [{"deviceCode": source.source_id.lower(), "deviceName": source.name,
+        channels = [{"deviceCode": source.feed_device or source.source_id.lower(),
+                     "deviceName": source.name,
                      "channelNo": n, "alias": "", "label": c.label, "fieldName": c.field,
                      "kind": "value", "unit": c.unit or "", "value": values[c.field],
                      "status": "", "commStatus": ok_text}
                     for n, c in enumerate(source.channels, 1) if c.field in values]
-        # the routing key may be a signalCode or a bizSystem: parse() checks both
-        return {"signalCode": key, "signalName": source.name, "bizSystem": key,
+        # parse() resolves the signalCode (directory) or the bizSystem (profile route)
+        return {"signalCode": key, "signalName": source.name,
+                "bizSystem": _BIZ.get(source.kind, key) if source.signal_code else key,
                 "dataTime": time.astimezone(self.tz).strftime("%Y-%m-%d %H:%M:%S"),
                 "channels": channels}
 

@@ -3,10 +3,10 @@
 (POST /internal/v1/maintenance/analyses): useful to try rules and explanations without the
 main server.
 
-  python scripts/analyze.py --site AS06                       # general, last 24 h
+  python scripts/analyze.py --site AS02                       # general, last 24 h
   python scripts/analyze.py --site AS03 --type detector --hours 12
   python scripts/analyze.py --all                             # every station, summary table
-  python scripts/analyze.py --site AS06 --json                # the exact response JSON
+  python scripts/analyze.py --site AS02 --json                # the exact response JSON
   python scripts/analyze.py --all --no-llm                    # rule templates only
 
 Nothing is stored (the main server owns results and work orders). Uses the configured LLM
@@ -64,7 +64,7 @@ async def go(args, s) -> int:
 def main() -> None:
     p = _common.parser(__doc__)
     g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--site", help="station id, e.g. AS06")
+    g.add_argument("--site", help="station id, e.g. AS02")
     g.add_argument("--all", action="store_true", help="every station")
     p.add_argument("--type", choices=["detector", "backup_power", "general"], default="general")
     p.add_argument("--hours", type=float, default=24, help="observation window (default 24)")

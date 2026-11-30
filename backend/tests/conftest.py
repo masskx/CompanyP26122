@@ -16,7 +16,7 @@ from app.config import BASE_DIR, Settings
 from app.db.chat_store import MemoryChatStore
 from app.db.work_orders import MemoryWorkOrderStore
 from app.deps import build_resources
-from app.ingestion.parsers import TelemetryV1Format
+from app.ingestion.ghmes import GhmesFormat
 from app.ingestion.pipeline import Pipeline
 from app.ingestion.simulator import SimulatedSource
 from app.main import create_app
@@ -25,6 +25,7 @@ from app.stations.store import StationStore, load_directory, load_file
 from app.timeseries.iotdb import MemoryTimeSeries
 
 STATIONS = BASE_DIR / "data" / "stations.json"
+GHMES = BASE_DIR / "data" / "mqtt" / "ghmes.json"
 KNOWLEDGE = BASE_DIR / "data" / "knowledge"
 
 _KEYS = ("DEEPSEEK_API", "DEEPSEEK_API_KEY", "GLM_API_KEY", "ZHIPU_API_KEY", "LLM_API_KEY",
@@ -62,9 +63,11 @@ async def asimulate(stations: list[Station], hours: float, now: datetime | None 
                     ) -> MemoryTimeSeries:
     ts = MemoryTimeSeries()
     now = now or datetime.now(UTC)
+    # the real wire format and feed shape (ghmes/signal, data/stations.json "feed")
+    fmt = lambda: GhmesFormat.from_file(GHMES, stations_file=STATIONS)  # noqa: E731
     source = SimulatedSource(stations, backfill_hours=hours, realtime=False, seed=42,
-                             clock=lambda: now)
-    pipe = Pipeline(source, TelemetryV1Format(), ts, batch_size=20_000)
+                             clock=lambda: now, fmt=fmt())
+    pipe = Pipeline(source, fmt(), ts, batch_size=20_000)
     await pipe.run()
     ts.watermark = pipe.watermark  # type: ignore[attr-defined]
     ts.now = now  # type: ignore[attr-defined]
@@ -78,7 +81,7 @@ def simulate(stations: list[Station], hours: float, now: datetime | None = None
 
 @pytest.fixture(scope="session")
 def store(stations) -> MemoryTimeSeries:
-    """26 h of simulated telemetry_v1 data for the 18 stations (the scenario lies in the last
+    """26 h of simulated ghmes/signal data for the 17 stations (the scenario lies in the last
     24 h). Shared by the whole session: tests must not write to it."""
     return simulate(stations, 26)
 

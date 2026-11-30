@@ -49,7 +49,7 @@ async def test_agent_end_to_end(live_settings, store, stations, tmp_path):
                         retriever=Retriever(kb, emb, top_k=4, min_score=0.3))
     for question, tool, kind in [
         ("85 nGy/h 换算成 µGy/h 是多少？请给出依据。", "search_knowledge", "knowledge"),
-        ("AS06 站探测器最近6小时剂量率趋势如何？", "get_telemetry", "data"),
+        ("AS02 站探测器最近6小时剂量率趋势如何？", "get_telemetry", "data"),
     ]:
         out = await r.chat.ask("live-test", question, None)
         m = out["message"]

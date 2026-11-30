@@ -59,6 +59,13 @@ class StationService:
         p = await self.store.latest(*WATERMARK_SERIES)
         return int(p.value) if p and p.value is not None else None
 
+    async def source_heartbeat(self) -> dict | None:
+        """Last ghmes/server/status heartbeat stored by the ingester (None = never)."""
+        p = await self.store.latest("_sys", "ghmes", "server_running")
+        if p is None or p.value is None:
+            return None
+        return {"running": p.value == 1, "time": p.time.isoformat()}
+
     async def latest(self, station: Station) -> dict:
         """Latest stored value of every series of the station (as reported, not calibrated)."""
         async def one(equipment: str, metric: Metric) -> dict | None:
@@ -73,9 +80,11 @@ class StationService:
         devices = [{"device_id": d.device_id, "name": d.name, "enabled": d.enabled,
                     **await unit(d.device_id, EquipmentType.DETECTOR)} for d in station.devices]
         return {"devices": devices,
+                # None when the station's feed has no battery data (has_backup_power)
                 "backup_power": {"equipment_id": station.backup_power_id,
                                  **await unit(station.backup_power_id,  # type: ignore[arg-type]
-                                              EquipmentType.BACKUP_POWER)},
+                                              EquipmentType.BACKUP_POWER)}
+                if station.has_backup_power else None,
                 "environment": {"equipment_id": station.environment_id,
                                 **await unit(station.environment_id,  # type: ignore[arg-type]
                                              EquipmentType.ENVIRONMENT)}}

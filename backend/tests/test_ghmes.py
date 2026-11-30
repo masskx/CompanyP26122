@@ -17,55 +17,99 @@ from app.timeseries.iotdb import MemoryTimeSeries
 
 pytestmark = pytest.mark.anyio
 MQTT = BASE_DIR / "data" / "mqtt"
+STATIONS = BASE_DIR / "data" / "stations.json"
 EXAMPLE = MQTT / "ghmes.example.jsonl"
 OFFLINE = float(STATUS_CODES[DeviceStatus.OFFLINE])
 
 
 def fmt() -> GhmesFormat:
-    return GhmesFormat.from_file(MQTT / "ghmes.json")
+    """Profile + station directory (signals identified by their signal_code)."""
+    return GhmesFormat.from_file(MQTT / "ghmes.json", stations_file=STATIONS)
 
 
 def captured(line: int) -> RawMessage:
     rows = [json.loads(x) for x in EXAMPLE.read_text(encoding="utf-8").splitlines()
             if x.strip() and not x.startswith("#")]
-    return RawMessage(rows[line]["topic"], json.dumps(rows[line]["payload"]).encode())
+    return RawMessage(rows[line]["topic"],
+                      json.dumps(rows[line]["payload"], ensure_ascii=False).encode())
 
 
 def by_key(out) -> dict:
     return {(m.site, m.device_id, m.metric): m.value for m in out}
 
 
-def test_administrator_sample_all_comm_faults():
-    """Every channel reports 通讯故障 with placeholder zeros: no zero is stored as a reading."""
+def test_real_sample_all_comm_faults(stations):
+    """The main server's sample: 24 signals, every channel 通讯故障 with placeholder zeros.
+    No zero is stored as a reading; every object is recognised."""
     f = fmt()
     out = f.parse(captured(0))
     got = by_key(out)
-    assert got == {("AS01", "AS01-ENV-01", "station_status"): OFFLINE,
-                   ("AS01", "AS01-DET-01", "status"): OFFLINE,
-                   ("AS01", "AS01-DET-01", "comm"): 0.0,
-                   ("M01", "M01-VEH-01", "comm"): 0.0,
-                   ("MET01", "MET01-TWR-01", "comm"): 0.0}
-    # dataTime has no zone: read in Asia/Shanghai; the watermark is that time in epoch ms
-    assert out[0].time == datetime(2026, 11, 23, 12, 16, 16, tzinfo=UTC)
-    assert f.last_sequence == int(out[0].time.timestamp() * 1000)
     assert not f.partial_rejections
+    assert {m for _, _, m in got} == {"station_status", "status", "comm"}
+    assert all(v == 0.0 for (_, _, m), v in got.items() if m == "comm")
+    assert all(v == OFFLINE for (_, _, m), v in got.items() if m != "comm")
+    assert {s for s, _, _ in got} == {s.station_id for s in stations} | \
+        {"M01", "MET01", "WS01", "WS02", "WS03", "WS04", "WS05"}
+    # 总状态 only exists on the six full stations
+    assert sorted(s for s, _, m in got if m == "station_status") == \
+        ["AS01", "AS02", "AS03", "BS01", "BS02", "BS03"]
+    # the three 华能新增子站 have no code in their name: identified by signal_code
+    assert got[("HN02", "HN02-DET-01", "status")] == OFFLINE
+    # dataTime has no zone: read in Asia/Shanghai; the watermark is that time in epoch ms
+    assert out[0].time == datetime(2026, 11, 30, 7, 44, 47, tzinfo=UTC)
+    assert f.last_sequence == int(out[0].time.timestamp() * 1000)
+
+
+def test_server_heartbeat():
+    f = fmt()
+    out = f.parse(captured(1))
+    assert [(m.site, m.device_id, m.metric, m.value) for m in out] == \
+        [("_sys", "ghmes", "server_running", 1.0)]
+    assert out[0].time == datetime(2026, 11, 30, 7, 44, 53, tzinfo=UTC)
+    assert f.last_sequence is None  # a heartbeat does not move the data watermark
+    stopped = RawMessage("ghmes/server/status", json.dumps(
+        {"name": "GHMES-Server", "running": False, "timestamp": "2026-11-30 15:50:00"}).encode())
+    assert f.parse(stopped)[0].value == 0.0
+    with pytest.raises(Rejected, match="bad_payload"):
+        f.parse(RawMessage("ghmes/server/status", b'{"name": "x"}'))
 
 
 def test_normal_snapshot():
-    out = by_key(fmt().parse(captured(1)))
+    out = by_key(fmt().parse(captured(2)))
+    # full station (deviceCode station1)
     det, bat, env = ("AS01", "AS01-DET-01"), ("AS01", "AS01-BAT-01"), ("AS01", "AS01-ENV-01")
     assert out[(*det, "dose_rate")] == pytest.approx(0.086)          # μGy/h as reported
     assert out[(*det, "dose_rate_std")] == pytest.approx(0.004)
-    assert out[(*det, "status")] == 0.0 and out[(*det, "comm")] == 1.0
+    assert out[(*det, "status")] == 0.0 and out[(*det, "comm")] == 1.0  # status text 正常
     assert out[(*bat, "power_status")] == 0.0 and out[(*bat, "ac_power")] == 1.0  # code 0 = mains
+    assert out[(*bat, "battery_voltage")] == 13.2
     assert out[(*env, "station_status")] == 0.0 and out[(*env, "carbon_sampler")] == 0.0
+    assert out[(*env, "door")] == 0.0 and out[(*env, "shelter_temp")] == 22.5
+    # 高温堆 station: gwd's gamma_avg is its dose rate, weather from 华能DCS, no battery
+    gdet, genv = ("AS11", "AS11-DET-01"), ("AS11", "AS11-ENV-01")
+    assert out[(*gdet, "dose_rate")] == out[(*gdet, "dose_rate_avg")] == pytest.approx(0.085)
+    assert out[(*genv, "link_status")] == 0.0 and out[(*genv, "rainfall")] == 0.0
+    assert out[(*genv, "wind_speed")] == 2.6 and out[(*genv, "wind_direction")] == 135
+    assert not any(s == "AS11" and e.endswith("BAT-01") for s, e, _ in out)
+    assert out[("HN01", "HN01-DET-01", "dose_rate")] == pytest.approx(0.085)
+    # auxiliary sources, as reported
     assert out[("M01", "M01-VEH-01", "gamma_dose_rate")] == pytest.approx(0.11)  # μSv/h as is
     assert out[("M01", "M01-VEH-01", "lat_wgs84")] == pytest.approx(37.1)
     assert out[("MET01", "MET01-TWR-01", "wind_speed_10")] > 0
-    assert out[("MET01", "MET01-TWR-01", "comm")] == 1.0
+    assert out[("WS03", "WS03-01", "power_status")] == 0.0
+    assert out[("WS03", "WS03-01", "fault_status")] == 0.0
     # everything maps onto equipment of the station directory
-    known = known_equipment(BASE_DIR / "data" / "stations.json")
+    known = known_equipment(STATIONS)
     assert {(s, e) for s, e, _ in out} <= known
+
+
+def test_status_text_before_code():
+    """The channel's status text (e.g. 二级报警) is used before the numeric code."""
+    f = fmt()
+    alarm = {"deviceCode": "gwd", "fieldName": "gamma_status", "value": 0, "status": "二级报警",
+             "commStatus": "通讯正常"}
+    out = by_key(f.parse(message(signal("AS11-高温堆双围墙东北角", [alarm], code="sig-007"))))
+    assert out[("AS11", "AS11-DET-01", "status")] == 2.0
 
 
 def channel(field, value, unit="", comm="通讯正常"):
@@ -127,7 +171,7 @@ async def test_pipeline_replays_capture_and_tracks_time_watermark():
                     known_devices=known_equipment(BASE_DIR / "data" / "stations.json"))
     await pipe.run()
     assert pipe.stats.rejected == {} and pipe.stats.written > 40
-    second = datetime(2026, 11, 23, 12, 17, 16, tzinfo=UTC)
+    second = datetime(2026, 11, 30, 7, 45, 47, tzinfo=UTC)
     assert pipe.watermark == int(second.timestamp() * 1000)
     # replaying older data later never moves the stored watermark backwards
     later = int(second.timestamp() * 1000) + 3_600_000
@@ -138,10 +182,10 @@ async def test_pipeline_replays_capture_and_tracks_time_watermark():
 
 
 async def test_simulator_round_trip_matches_telemetry_v1(stations):
-    """The simulator publishes ghmes snapshots; read back, they give the same readings as the
-    telemetry_v1 path (so the demo scenario survives the real format)."""
+    """The simulator publishes ghmes snapshots with exactly the fields each station's feed
+    has; read back, they give the same readings as the telemetry_v1 path for those fields."""
     now = datetime.now(UTC).replace(second=0, microsecond=0)
-    picked = [s for s in stations if s.station_id in ("AS03", "AS06", "BS11", "AS08")]
+    picked = [s for s in stations if s.station_id in ("AS02", "AS03", "BS03", "AS11", "AS12")]
 
     async def run(make) -> MemoryTimeSeries:
         ts = MemoryTimeSeries()
@@ -151,12 +195,15 @@ async def test_simulator_round_trip_matches_telemetry_v1(stations):
         return ts
 
     ghmes, v1 = await run(fmt), await run(TelemetryV1Format)
-    for metric in ("dose_rate", "dose_rate_avg", "battery_voltage", "ac_power", "charging",
-                   "runtime_hours", "rainfall", "status", "station_status"):
-        keys = [k for k in v1.data if k[2] == metric]
+    for metric in ("dose_rate", "battery_voltage", "ac_power", "rainfall", "status",
+                   "station_status", "door", "shelter_temp", "wind_speed"):
+        keys = [k for k in ghmes.data if k[2] == metric]
         assert keys, metric
         for k in keys:
-            assert ghmes.data.get(k) == pytest.approx(v1.data[k]), k
+            assert ghmes.data[k] == pytest.approx(v1.data[k]), k
+    # what the real feed does not carry is not sent
+    assert not [k for k in ghmes.data if k[2] in ("charging", "runtime_hours")]
+    assert not [k for k in ghmes.data if k[0] == "AS11" and k[1].endswith("BAT-01")]
 
 
 def test_watermark_accepts_epoch_ms_or_iso_time():
@@ -176,14 +223,15 @@ async def test_auxiliary_endpoints(make_client):
     await Pipeline(FileSource(EXAMPLE), fmt(), ts).run()
     client, _ = await make_client(None, timeseries=ts)
     sources = (await client.get("/auxiliary")).json()
-    assert [a["source_id"] for a in sources] == ["M01", "MET01"]
+    assert [a["source_id"] for a in sources] == ["M01", "MET01", "WS01", "WS02", "WS03",
+                                                 "WS04", "WS05"]
     m01 = (await client.get("/auxiliary/M01")).json()
     assert m01["latest"]["comm"]["value"] == "ok"
     dose = m01["latest"]["channels"]["gamma_dose_rate"]
     assert dose["value"] == pytest.approx(0.11) and dose["unit"] == "μSv/h"
     t = (await client.get("/auxiliary/MET01/telemetry", params={
-        "field": "rainfall", "start": "2026-11-23T00:00:00+08:00",
-        "end": "2026-11-24T00:00:00+08:00"})).json()
+        "field": "rainfall", "start": "2026-11-30T00:00:00+08:00",
+        "end": "2026-12-01T00:00:00+08:00"})).json()
     assert t["label"] == "降雨量" and len(t["points"]) == 1
     assert (await client.get("/auxiliary/NOPE")).status_code == 404
     assert (await client.get("/auxiliary/M01/telemetry",
@@ -193,7 +241,9 @@ async def test_auxiliary_endpoints(make_client):
     assert st["backup_power"]["power_status"] == {"time": st["backup_power"]["power_status"]
                                                   ["time"], "value": 0, "code": True}
     h = (await client.get("/health")).json()["checks"]
-    assert h["stations"]["auxiliary_sources"] == 2 and h["mqtt_watermark"]["parser"] == "ghmes"
+    assert h["stations"]["auxiliary_sources"] == 7 and h["mqtt_watermark"]["parser"] == "ghmes"
+    assert h["mqtt_source"] == {"status": "ok", "heartbeat": {
+        "running": True, "time": "2026-11-30T07:44:53+00:00"}}
 
 
 def test_new_fields_in_the_same_structure():
@@ -227,7 +277,7 @@ async def test_one_message_lists_every_station_tower_and_vehicle(stations):
     assert len({s["dataTime"] for s in body}) == 1
 
     ts = MemoryTimeSeries()
-    known = known_equipment(BASE_DIR / "data" / "stations.json")
+    known = known_equipment(STATIONS)
 
     class Replay:
         async def run(self, emit):

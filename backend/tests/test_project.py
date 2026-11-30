@@ -51,7 +51,10 @@ def test_env_example_loads():
     s = Settings(_env_file=ENV)
     assert s.opengauss_dsn.get_secret_value().startswith("host=127.0.0.1 port=15432")
     assert s.kb_classifications == ["public", "internal"] and s.llm_provider == "none"
-    assert s.api_key is None and s.llm_base_url is None and s.mqtt_client_id is None
+    assert s.api_key is None and s.llm_base_url is None
+    # a persistent session id that differs from the main server's own "ghmes-server"
+    assert s.mqtt_client_id == "ghmes-compute-ingest"
+    assert s.mqtt_topics == ["ghmes/signal", "ghmes/server/status"]
 
 
 @pytest.mark.parametrize("script", ["init_db", "build_knowledge", "simulate", "ingest_mqtt",
@@ -68,7 +71,8 @@ def test_simulate_to_stdout():
                        capture_output=True, text=True, timeout=60, cwd=BASE_DIR)
     assert r.returncode == 0, r.stderr
     assert '"metric": "dose_rate"' in r.stdout and '"metric": "battery_voltage"' in r.stdout
-    assert '"device_id": "AS06-BAT-01"' in r.stdout
+    assert '"device_id": "AS02-BAT-01"' in r.stdout and '"site": "MET01"' in r.stdout
+    assert '"device_id": "AS11-BAT-01"' not in r.stdout  # no battery data in its feed
 
 
 def test_build_knowledge_dry_run():
@@ -83,7 +87,7 @@ def test_analyze_script_without_databases(tmp_path):
     env = tmp_path / "env"
     env.write_text("TIMESERIES_BACKEND=memory\n")
     r = subprocess.run([sys.executable, "scripts/analyze.py", "--env-file", str(env),
-                        "--site", "AS06"], capture_output=True, text=True, timeout=120,
+                        "--site", "AS02"], capture_output=True, text=True, timeout=120,
                        cwd=BASE_DIR)
     assert r.returncode == 0, r.stderr
     assert "insufficient_data" in r.stdout and "无可用剂量率数据" in r.stdout

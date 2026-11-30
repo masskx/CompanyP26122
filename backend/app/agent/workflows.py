@@ -190,9 +190,10 @@ async def system_info(ctx, sites: list[str]) -> tuple[str, dict | None]:
         counts["offline" if state == "离线" else "online"] += 1
         for key in ("h1", "h2", "fault"):
             counts[key] += status == key and state != "离线"
-        ac = (latest["backup_power"].get("ac_power") or {}).get("value")
+        power = latest["backup_power"] or {}  # None: backup power not monitored
+        ac = (power.get("ac_power") or {}).get("value")
         counts["on_battery"] += ac == "off"
-        volt = latest["backup_power"].get("battery_voltage")
+        volt = power.get("battery_voltage")
         rows.append({"站点": st.station_id, "名称": st.name, "类型": st.station_type,
                      "通信方式": {"fiber": "光纤", "4g": "4G"}.get(st.comm_type or "", "-"),
                      "状态": state, "γ瞬时值": dose["value"] if dose else None,
