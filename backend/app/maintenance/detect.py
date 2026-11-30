@@ -328,9 +328,15 @@ class Detector:
                                 st.battery_runtime_hours,
                                 [ref(Metric.AC_POWER, since, ac[-1].t)]))
         if st.battery_drop_v and st.battery_drop_minutes:
+            # Without a charging state (the ghmes feed has none) the fall from absorption back
+            # to float after a recharge looks like a drop on mains: keep a drop only if the
+            # voltage ends clearly below its usual (median) level.
+            usual = statistics.median(x.v for x in voltage)
             for sp in rules.voltage_drop_spans(voltage, ac, charging, drop_v=st.battery_drop_v,
                                                window=timedelta(minutes=st.battery_drop_minutes),
                                                max_gap=max_gap):
+                if not charging and min(x.v for x in sp.samples) > usual - st.battery_drop_v / 2:
+                    continue
                 drop = max(x.v for x in sp.samples) - min(x.v for x in sp.samples)
                 det.hits.append(Hit("BACKUP-VOLTAGE-DROP-ON-AC", "backup.voltage_drop_on_mains",
                                     "watch", "battery_voltage", sp.start, sp.end,
@@ -350,7 +356,7 @@ class Detector:
                                         f"{st.battery_charge_minutes} 分钟", _r(minutes, 1),
                                         float(st.battery_charge_minutes),
                                         [ref(Metric.CHARGING, sp.start, sp.end)]))
-            if not charging:
+            if not charging and st.reports_charging:
                 det.gaps.append(Gap("backup.missing_charge_state", f"{node} 无充电状态数据",
                                     "无法评估充电恢复时间"))
         if runtime:
@@ -367,7 +373,7 @@ class Detector:
                         f"参考续航 {observed:.1f} 小时，较基线 {base:.1f} 小时下降约 "
                         f"{drop_pct:.0f}%", _r(observed, 2), _r(base, 2),
                         [ref(Metric.RUNTIME_HOURS, runtime[0].t, runtime[-1].t)]))
-        else:
+        elif st.reports_runtime:
             det.gaps.append(Gap("backup.missing_runtime", f"{node} 未上报参考续航",
                                 "无法评估续航变化"))
         return det

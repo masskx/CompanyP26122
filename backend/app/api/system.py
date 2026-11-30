@@ -37,6 +37,12 @@ async def health(r: Resources = Depends(get_resources)):
                                     else "source_sequence"}
     except Exception as exc:
         checks["mqtt_watermark"] = {"status": "error", "detail": str(exc)[:200]}
+    try:  # main server heartbeat (ghmes/server/status), informational
+        beat = await r.station_data.source_heartbeat()
+        checks["mqtt_source"] = {"status": "ok" if beat and beat["running"] else "unknown",
+                                 "heartbeat": beat}
+    except Exception as exc:
+        checks["mqtt_source"] = {"status": "error", "detail": str(exc)[:200]}
     checks["knowledge"] = await r.retriever.status() if r.retriever else {"status": "disabled"}
     checks["llm"] = {"status": "configured" if r.chat.graph else "disabled",
                      "model": r.chat.model}

@@ -161,14 +161,19 @@ any finding → `watch`; no finding → `normal`.
     valid-until).
   - **Equipment IDs:** `<site>-DET-xx` for detectors, `<site>-BAT-01` for backup power,
     `<site>-ENV-01` for the shelter / environment unit.
-- **MQTT, current feed: `ghmes/signal`.** These are the main server's snapshots in the
-  administrator's format: one array element per station, monitoring vehicle and weather tower.
-  [mqtt-ghmes.md](mqtt-ghmes.md) gives the mapping, communication faults, the auxiliary
-  sources and the open questions.
-  - The station-level additions are `station_status` (总状态), `power_status`,
-    `carbon_sampler` and `tritium_sampler`.
-  - The feed has no battery voltage or shelter data, so backup-power rules report
-    `insufficient_data` until it does.
+- **MQTT, current feed: `ghmes/signal`** (+ the `ghmes/server/status` heartbeat). These are
+  the main server's snapshots: one array element per station, the vehicle, the weather tower
+  and the waste-liquid samplers. [mqtt-ghmes.md](mqtt-ghmes.md) gives the mapping,
+  communication faults, the auxiliary sources and the open questions.
+  - **Two station kinds:**
+    - full stations send dose rates, status, mains state, battery voltage and cabin data;
+    - 高温堆 / 华能 stations send one dose-rate reading, status, link status and local
+      weather, but no battery data.
+  - **Directory flags:** `has_backup_power`, `reports_charging`, `reports_runtime` and
+    `has_rain_gauge` in `data/stations.json` follow the feed. The analysis skips what isn't
+    monitored, and `backup_power` on a station without it returns 422 `no_backup_power`.
+  - **Station-level additions:** `station_status` (总状态), `power_status`, `carbon_sampler`,
+    `tritium_sampler`, `link_status` and `wind_speed` / `wind_direction` / `wind_pressure`.
 - **MQTT, the design document's contract (`INGEST_PARSER=telemetry_v1`):** topic
   `maintenance/v1/{site_id}/{equipment_id}/telemetry`, QoS 1.
   - **Payload:** `schema_version`, `message_id`, `source_sequence`, `site_id`,
@@ -179,7 +184,7 @@ any finding → `watch`; no finding → `normal`.
     | --- | --- |
     | Detector | `dose_rate`, `dose_rate_avg`, `dose_rate_std`, `status` (normal / h1 / h2 / fault / offline), `comm` |
     | Backup power | `battery_voltage`, `battery_level`, `ac_power`, `charging`, `runtime_hours`, `power_status` |
-    | Environment | `shelter_temp`, `shelter_humidity`, `door`, `rainfall`, `station_status`, `carbon_sampler`, `tritium_sampler` |
+    | Environment | `shelter_temp`, `shelter_humidity`, `door`, `rainfall`, `station_status`, `carbon_sampler`, `tritium_sampler`, `link_status`, `wind_speed`, `wind_direction`, `wind_pressure` |
 
   - **Quality:** `bad` points are dropped and counted.
 - **Units:** dose rates in nGy/h, µGy/h or mGy/h, stored as µGy/h. Sievert units are rejected
@@ -191,20 +196,23 @@ any finding → `watch`; no finding → `normal`.
 
 ## Demo scenario (`data/stations.json`, synthetic, relative to the simulator start)
 
-| Station | Scripted | Analysis of the last 24 h |
+The simulator sends exactly the fields of each station's real feed (`feed`), so the scenario
+only uses what the main server provides.
+
+| Station (feed) | Scripted | Analysis of the last 24 h |
 | --- | --- | --- |
-| AS01 三废区 | 0.30 / 0.29 µGy/h for 1 h, twice; rain | watch: 2 × consecutive warning |
-| AS03 升压站南部 | 0.33 then 0.46 µGy/h | inspect: consecutive alarm + warning |
-| AS06 监测站 06 | on battery for 5 h, runtime 24 → 18 h, rain-correlated rise | inspect: runtime drop, on battery, low voltage (`general`) |
-| AS12 高温堆西南角 | rain 3 mm/h | watch: rain-correlated rise |
-| AS08 监测站 08 | device fault | inspect |
-| AS04 监测站 04 | frozen reading for 3 h | watch: stuck reading |
-| BS11 东钱家村 | mains lost for 3 h, recharge 2.5 × slower | watch: slow recharge |
-| AS05 监测站 05 | charger fault (voltage falls with mains on), comm loss | watch (`backup_power` / `general`) |
-| BS13 东墩村 | no data | insufficient_data |
+| AS01 三废区 (full) | 0.30 / 0.29 µGy/h for 1 h, twice | watch: 2 × consecutive warning |
+| AS03 氢气升压站南部 (full) | 0.33 then 0.46 µGy/h | inspect: consecutive alarm + warning |
+| AS02 综合楼 (full) | on battery for 5 h, voltage 12.0 → 11.0 V | inspect: voltage alarm, on battery, low voltage (`general` / `backup_power`) |
+| BS03 南港头村 (full) | charger fault (voltage falls with mains on), comm loss | watch: low voltage, drop on mains (`backup_power` / `general`) |
+| AS12 (高温堆) | rain 3 mm/h | watch: rain-correlated rise |
+| AS11 (高温堆) | device fault | inspect |
+| BS14 镆铘岛 (高温堆) | frozen reading for 3 h | watch: stuck reading |
+| BS13 东敦村 (高温堆) | no data | insufficient_data |
 | AS13 高温堆厂前区 | no thresholds configured | insufficient_data |
 | BS02, BS15 | offline for 3 h / 2 h | normal + data limitation |
-| AS11 | calibration expired | normal + limitation |
+| BS12 宁津街道办 | calibration expired | normal + limitation |
+| BS01, BS11, HN01–HN03 | nothing | normal |
 
 ## To confirm
 

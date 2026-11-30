@@ -1,49 +1,97 @@
-# MQTT: ghmes/signal
+# MQTT: the main server's ghmes topics
 
-This is the format the MQTT administrator sent. It is read by `app/ingestion/ghmes.py`
-(`INGEST_PARSER=ghmes`, the default), and the profile `data/mqtt/ghmes.json`
-(`INGEST_GHMES_FILE`) decides how. `data/mqtt/ghmes.example.jsonl` holds two messages: the
-administrator's sample and a synthetic normal snapshot.
+The main server (GHMES) publishes on its broker. The compute service subscribes to two of its
+topics:
 
-## Message
+| Topic | Content | Here |
+| --- | --- | --- |
+| `ghmes/signal` | aggregated real-time data: one JSON array with every signal | stored in IoTDB |
+| `ghmes/server/status` | heartbeat `{"name", "running", "timestamp"}` | `_sys.ghmes.server_running`, shown in `/health` |
+| `ghmes/device/%s`, `ghmes/alarm`, `ghmes/connection/changed` | per-device data, alarms, connection changes | not subscribed (no samples yet) |
+| `ghmes/cmd/request`, `ghmes/cmd/response` | commands between clients and the main server | not used |
 
-Topic `ghmes/signal`. The payload is a JSON array with one **signal** per monitored object:
+They are read by `app/ingestion/ghmes.py` (`INGEST_PARSER=ghmes`, the default). Two files
+decide how:
+- the profile `data/mqtt/ghmes.json` (`INGEST_GHMES_FILE`): which fieldName goes where, status
+  codes and texts;
+- `data/stations.json`: which station or source each `signalCode` is.
+
+`data/mqtt/ghmes.example.jsonl` holds the main server's sample of 2026-11-30, its heartbeat,
+and a synthetic normal snapshot of the same shape.
+
+## Broker and client
+
+The ingester connects with `MQTT_HOST`, `MQTT_PORT`, `MQTT_USERNAME` and `MQTT_PASSWORD`. Put
+the password in `.env` only.
+- **`MQTT_CLIENT_ID` must be unique.** The main server itself connects as `ghmes-server`; a
+  second client with the same id disconnects it. `.env.example` uses `ghmes-compute-ingest`.
+- **Persistent session:** a fixed id gives one, so the broker keeps QoS 1 messages while the
+  ingester restarts.
+- **Local development:** the Mosquitto container in `deploy/` allows anonymous clients.
+
+## The signal message
+
+The payload is a JSON array with one **signal** per monitored object; all share the same
+`dataTime`.
 
 | Key | Example | Use |
 | --- | --- | --- |
-| `signalCode` | `sig-001` | optional `station_map` key |
-| `signalName` | `AS01-三废区` | the station id is its start (`AS01`) |
-| `bizSystem` | `固定子站` / `环境监测车` / `气象塔` | station, or auxiliary source |
-| `dataTime` | `2026-11-23 20:16:16` | sample time; no zone, so read in `Asia/Shanghai` |
-| `channels[]` | `fieldName`, `value`, `unit`, `kind`, `status`, `commStatus` | one reading each |
+| `signalCode` | `sig-001` | identifies the object (`signal_code` in `data/stations.json`) |
+| `signalName` | `AS01-三废区` | fallback: the station id is its start |
+| `bizSystem` | `固定子站` / `环境监测车` / `气象塔` / `废液采样站` | station or auxiliary source |
+| `dataTime` | `2026-11-30 15:44:47` | sample time; no zone, so read in `Asia/Shanghai` |
+| `channels[]` | `deviceCode`, `fieldName`, `value`, `unit`, `kind`, `status`, `commStatus` | one reading each |
 
-## Mapping
+The sample has 24 signals: 17 stations of three kinds and 7 auxiliary sources.
 
-**Fixed stations (`固定子站`)**, into the station's units in `data/stations.json`:
+**Full stations** — AS01–AS03, BS01–BS03 (`deviceCode` `station1`…`station6`):
 
-| fieldName | Stored as | Notes |
-| --- | --- | --- |
-| `gamma_instant` | `<site>-DET-01.dose_rate` | unit taken from the message (μGy/h, nGy/h, mGy/h); Sv refused |
-| `gamma_avg`, `gamma_std` | `dose_rate_avg`, `dose_rate_std` | |
-| `gamma_status` | detector `status` | codes 0–4 → normal / h1 / h2 / fault / offline (**to confirm**) |
-| `total_status` | `<site>-ENV-01.station_status` | same codes (**to confirm**) |
-| `power_status` | `<site>-BAT-01.power_status` (raw code) and `ac_power` | 0 = mains, 1 = battery (**to confirm**) |
-| `carbon_status`, `tritium_status` | `<site>-ENV-01.carbon_sampler`, `tritium_sampler` | raw codes |
+| fieldName | Stored as |
+| --- | --- |
+| `gamma_instant` / `gamma_avg` / `gamma_std` (μGy/h) | `<site>-DET-01.dose_rate` / `dose_rate_avg` / `dose_rate_std` |
+| `gamma_status` | detector `status` |
+| `total_status` | `<site>-ENV-01.station_status` |
+| `power_status` | `<site>-BAT-01.power_status` (raw code) and `ac_power` |
+| `battery_voltage` | `<site>-BAT-01.battery_voltage` |
+| `cabin_door`, `cabin_temp`, `cabin_humidity` | `<site>-ENV-01.door`, `shelter_temp`, `shelter_humidity` |
+| `carbon_status`, `tritium_status` (AS01, AS03, BS02 only) | `carbon_sampler`, `tritium_sampler` (raw codes) |
+
+**高温堆 stations** — AS11–AS13, BS11–BS15. Their channels come from two devices:
+- **`gwd` (高温堆):**
+  - `gamma_avg`, labelled 剂量率 with no unit, is the only dose-rate reading. It is stored as
+    `dose_rate`, which the rules use, and as `dose_rate_avg`.
+  - `gamma_status` → detector `status`.
+  - `conn_way` (通讯状态) → `link_status`, the raw code.
+- **`hnDCS` (华能DCS):** `precipitation` → `rainfall` (not at AS13), and `wind_speed`,
+  `wind_direction`, `wind_pressure`.
+
+**华能新增子站1–3** (`hnDCS` only): the same fields. Their names carry no station code, so
+`data/stations.json` calls them HN01–HN03 and identifies them by `signal_code` (sig-023 to
+sig-025).
+
+**Auxiliary sources** are stored as reported at `root.mes.<id>.<equipment>.<fieldName>`, with a
+`comm` series. They have no maintenance rules, and are read through
+`GET /api/v1/auxiliary[/{id}[/telemetry?field=]]`:
+- `M01`, 环境监测车;
+- `MET01`, the 100 m weather tower;
+- `WS01`–`WS05`, 废液采样站1–5, with `power_status` 市电状态 and `fault_status` 故障状态.
+
+**Per-device meaning.** The profile's `device_channels` maps a field per `deviceCode` before
+the general `channels`. That is how `gamma_avg` means "average" on a full station but "the dose
+rate" on `gwd` and `hnDCS`.
+
+## Status, communication and problems
+
+**Status channels:** the channel's `status` text (e.g. `正常`, `二级报警`) is used first, then
+the numeric code.
 
 **`commStatus`:**
-- `通讯故障` (or another `comm_fault` text): the values are placeholders, so they are not
+- **`通讯故障`** (or another `comm_fault` text): the values are placeholders, so they are not
   stored. The detector gets `comm = 0` and `status = offline`, and the station gets
-  `station_status = offline`. Without this, the zeros would look like real readings and
-  trigger the stuck-reading rule wrongly.
-- `通讯正常`: `comm = 1`.
-- Any other text keeps the values and is counted as `unknown_comm_status`.
-
-**Monitoring vehicle (`环境监测车`) and weather tower (`气象塔`)** are auxiliary sources (`M01`,
-`MET01` in `data/stations.json` → `auxiliary_sources`):
-- Every channel is stored as reported, at `root.mes.M01.M01-VEH-01.<fieldName>`.
-- A `comm` series is stored with them.
-- They have no maintenance rules.
-- They are read through `GET /api/v1/auxiliary/{id}` and `/auxiliary/{id}/telemetry?field=`.
+  `station_status = offline`. Otherwise the zeros would look like real readings and trigger
+  the stuck-reading rule.
+- **`通讯正常`:** `comm = 1`.
+- **Any other text:** the values are kept, and the text is counted as `unknown_comm_status`.
 
 **Problems are counted, not fatal.** One bad channel or signal never discards the rest of the
 message. The counts appear in the ingester's statistics:
@@ -52,84 +100,77 @@ message. The counts appear in the ingester's statistics:
 - `unknown_unit`
 - `missing_value`
 - `unmapped_signal`
-- `unknown_device:<station>` (not in `data/stations.json`)
+- `unknown_device:<station>`: the station is not in `data/stations.json`.
 
-**Changing the mapping:** edit `data/mqtt/ghmes.json`, for example:
-- a renamed field;
-- a new code;
-- `station_map` when a signal name doesn't start with the station id;
-- `ignore_fields` for fields deliberately not stored.
+## What the analysis can use
 
-Then check it with
-`python scripts/ingest_mqtt.py --file <capture>.jsonl --dry-run`.
+`data/stations.json` describes per station what its feed carries: `feed` (deviceCode →
+fieldNames), `has_backup_power`, `reports_charging`, `reports_runtime` and `has_rain_gauge`.
+The analysis skips what isn't monitored instead of reporting it as missing.
+
+**Full stations:**
+- **Available:** dose-rate rules, voltage thresholds, on-battery, voltage drop on mains.
+- **Not in the feed:**
+  - **Charging state.** Without it, a fall back to float voltage after a recharge looks like
+    a drop. A drop therefore counts only if the voltage ends clearly below its usual level.
+  - **Reference runtime.**
+  - **Rainfall.** Rain correlation can't run at these stations.
+- **Never used:** the rules for slow recharge and runtime drop.
+
+**高温堆 and 华能 stations:**
+- **Available:** the dose-rate rules on their single reading, and rain correlation where
+  precipitation exists.
+- **No backup power:** a `general` analysis covers the detector only. `backup_power` returns
+  422 `no_backup_power`.
 
 ## When the feed grows
 
-The structure stays the same: one list per message, one signal per object. Today the feed has
-one station, plus the weather tower and the monitoring vehicle; later it will have about a
-dozen stations.
-
 **A new station:**
-- Nothing in the code changes. The station id is read from `signalName` (`AS02-综合楼` → AS02).
-- Its data is stored only if the station is in `data/stations.json`, together with its
-  thresholds. Until then the ingester counts `unknown_device:<station>` and logs it once.
-- Afterwards, run `python scripts/init_db.py --only iotdb` to create its series.
-- The directory currently holds the 18 prototype stations with synthetic thresholds.
-  Stations that never report show as offline / `insufficient_data`. Remove them, or
-  replace their thresholds with the real configuration, when the real list is known.
-- A station whose name doesn't start with its code needs a `station_map` entry.
+1. Add it to `data/stations.json`: id, `signal_code`, `feed`, flags and thresholds. Until then
+   the ingester counts `unknown_device:<station>` and logs it once.
+2. Run `python scripts/init_db.py --only iotdb`.
+3. Restart the ingester.
 
-**A new field, e.g. battery voltage:**
-- **Already mapped:** if its fieldName is already in `channels` (`battery_voltage`,
-  `battery_level`, `charge_status`, `runtime_hours`, `shelter_temp`, `shelter_humidity`,
-  `door_status`, `rainfall`), it is stored at once and the backup-power rules start working.
-- **Otherwise:**
-  - It is counted as `unmapped_field:<fieldName>` and logged once with its label and unit.
-  - To store it, add a line to `channels` in `data/mqtt/ghmes.json`, e.g.
-    `"battery_volt": [{"unit": "backup_power", "metric": "battery_voltage"}]`.
-  - Restart the ingester.
-  - Data from before the mapping is not stored.
-- **Tower or vehicle:** a new field is stored as is. To show it in the API, add it to
-  `auxiliary_sources[].channels` in `data/stations.json`.
+**A new field:**
+- **Already mapped** (e.g. a future `charge_status` or `runtime_hours`): add the mapping to
+  `channels` in `data/mqtt/ghmes.json`, and set `reports_charging` / `reports_runtime` on the
+  stations that send it.
+- **Otherwise:** it is counted as `unmapped_field:<fieldName>` and logged once with its label
+  and unit.
 
-**The simulator** publishes the same shape: one `ghmes/signal` message per instant with every
-station, the weather tower and the vehicle (`--no-auxiliary` leaves the last two out).
+**Check a capture without storing anything:**
+
+```bash
+python scripts/ingest_mqtt.py --file <capture>.jsonl --dry-run
+```
 
 ## Watermark
 
 The feed has no `source_sequence`, so the consumption watermark is the newest `dataTime`
 consumed, in epoch milliseconds. It never moves backwards: replays and late messages leave it
-unchanged.
+unchanged. The heartbeat doesn't move it.
 
 The main server's `mqtt_watermark` in `POST /internal/v1/maintenance/analyses` can be either:
 - the same epoch-ms number; or
 - an ISO time with a time zone, e.g. its `data_cutoff`.
 
-The analysis then waits until the ingester has consumed data up to that time. This assumes
-one message lists all objects with the same `dataTime`, which is how the feed is published.
+## To confirm with the main server
 
-## To confirm with the MQTT administrator
-
-1. **Status codes.** What do the codes of `total_status`, `gamma_status`, `power_status`,
-   `carbon_status` and `tritium_status` mean? The sample only shows 0. The assumed meanings
-   are in `ghmes.json` (`_codes`); raw power and sampler codes are also stored unchanged.
-2. **Backup-power and shelter data are missing.**
-   - **What's missing:** battery voltage, charging state and reference runtime; shelter
-     temperature, humidity and door; per-station rainfall.
-   - **Effect:** without them the backup-power rules can't run (`insufficient_data: no
-     battery voltage data`), and rain correlation can't run for stations without a gauge.
-   - **What the simulator does:** `ghmes.json` proposes fieldNames for them (`battery_voltage`,
-     `charge_status`, `runtime_hours`, `shelter_temp`, `shelter_humidity`, `door_status`,
-     `rainfall`), and the simulator publishes them so the demo works. Rename them to the real
-     names once they exist.
-3. **Units.**
-   - The weather tower's channels have no units in the sample; they are stored as reported.
-   - The vehicle reports dose rate in μSv/h, which is stored unconverted. It isn't compared
-     with the stations' μGy/h thresholds.
-4. **Timing.**
-   - Is `dataTime` the sampling time or the publishing time?
-   - Is the snapshot published periodically, and how often?
-   - Does a message always contain every station?
-5. **The channel `status` field.** It was empty in the sample, and it is ignored for now.
-6. **Several detectors per station.** Each station currently maps to `<site>-DET-01`. If a
-   station has several detectors, how are their channels told apart?
+1. **Status codes.** The sample shows only 0 and the text `正常`. The assumed meanings are in
+   `ghmes.json` (`_codes`); raw codes of power, samplers and `conn_way` are also stored.
+   - `total_status` and `gamma_status`: 0–4 = normal / level-1 alarm / level-2 alarm / fault /
+     offline.
+   - `power_status`: 0 = mains, 1 = battery.
+   - `cabin_door`: 0 = closed, 1 = open.
+2. **Unit of `gamma_avg` on `gwd` and `hnDCS`.** The unit is empty; μGy/h is assumed. If it is
+   nGy/h, set `"default_unit": "nGy/h"` there: otherwise every reading would exceed the
+   thresholds by a factor of 1000.
+3. **Precipitation (华能DCS) and the weather tower's rainfall.**
+   - Are they per sample, per hour or cumulative? The rain rule assumes mm per sample.
+   - Can the tower's rainfall stand in for the six full stations, which have none?
+4. **Charging state and reference runtime for the full stations.** Two rules need them.
+5. **Timing.** Is `dataTime` the sampling time, and how often is `ghmes/signal` published? The
+   sampling interval is assumed to be 60 s.
+6. **Units of the weather tower and the station wind channels.** None are given.
+7. **`ghmes/device/%s`, `ghmes/alarm`, `ghmes/connection/changed`.** Samples would let them
+   be used, e.g. alarms as an extra finding.

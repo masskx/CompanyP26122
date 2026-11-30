@@ -166,7 +166,8 @@ class Pipeline:
         self.watermark: int | None = watermark
 
     def _check(self, m: Measurement) -> None:
-        if self.known is not None and (m.site, m.device_id) not in self.known:
+        if self.known is not None and m.site != WATERMARK_SERIES[0] and \
+                (m.site, m.device_id) not in self.known:  # _sys: heartbeat, not a station
             if m.site not in self._unknown_sites:  # e.g. a station added to the feed
                 self._unknown_sites.add(m.site)
                 logger.warning("%s/%s is not in STATIONS_FILE: its data is not stored until "
@@ -222,10 +223,10 @@ class Pipeline:
                 backoff = min(backoff * 2, 30)
                 continue
             del self._buffer[: len(batch)]
-            data = [m for m in batch if m.site != WATERMARK_SERIES[0]]
-            self.stats.written += len(data)
-            if len(data) != len(batch):
-                self.watermark = int(batch[-1].value)
+            marks = [m for m in batch if (m.site, m.device_id, m.metric) == WATERMARK_SERIES]
+            self.stats.written += len(batch) - len(marks)
+            if marks:
+                self.watermark = int(marks[-1].value)
             if not self._buffer and self._pending_seq is not None and \
                     self._pending_seq != self.watermark:
                 self._buffer.append(Measurement(*WATERMARK_SERIES[:2], WATERMARK_SERIES[2],

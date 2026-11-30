@@ -44,7 +44,7 @@ async def stores(request):
 
 def order(i: int, **kw) -> WorkOrder:
     return WorkOrder.model_validate({
-        "event_id": f"tst-{i}", "site_id": "AS06", "equipment_id": "AS06-BAT-01",
+        "event_id": f"tst-{i}", "site_id": "AS02", "equipment_id": "AS02-BAT-01",
         "risk_type": "backup_power", "health_level": "inspect", "status": "pending",
         "triggered_at": T0 + timedelta(hours=i), "analysis_id": f"ma-{i}",
         "ai_result": {"explanation": "参考续航下降",
@@ -65,9 +65,9 @@ async def test_work_orders(stores):
     got = await wo.get("tst-1")
     assert got.status == "confirmed" and got.review.outcome == "accurate"
     assert got.ai_result["findings"][0]["rule_id"] == "BACKUP-RUNTIME-DROP"
-    items = await wo.list("AS06", "AS06-BAT-01", T0, T0 + timedelta(days=2), 10)
+    items = await wo.list("AS02", "AS02-BAT-01", T0, T0 + timedelta(days=2), 10)
     assert [w.event_id for w in items if w.event_id.startswith("tst-")] == ["tst-2", "tst-1"]
-    assert await wo.list("AS06", "AS06-BAT-01", T0 + timedelta(hours=2), None, 10, 0) != []
+    assert await wo.list("AS02", "AS02-BAT-01", T0 + timedelta(hours=2), None, 10, 0) != []
     assert await wo.get("tst-404") is None
 
 

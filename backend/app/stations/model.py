@@ -76,6 +76,10 @@ class Metric(StrEnum):
     STATION_STATUS = "station_status"    # overall station status (总状态), STATUS_CODES
     CARBON_SAMPLER = "carbon_sampler"    # vendor code of the C-14 sampler (碳取样状态)
     TRITIUM_SAMPLER = "tritium_sampler"  # vendor code of the H-3 sampler (氚取样状态)
+    LINK_STATUS = "link_status"          # vendor code of the station link (通讯状态, conn_way)
+    WIND_SPEED = "wind_speed"            # local weather at the station (华能DCS), as reported
+    WIND_DIRECTION = "wind_direction"
+    WIND_PRESSURE = "wind_pressure"
 
 
 METRICS_BY_TYPE: dict[EquipmentType, tuple[Metric, ...]] = {
@@ -85,10 +89,12 @@ METRICS_BY_TYPE: dict[EquipmentType, tuple[Metric, ...]] = {
                                  Metric.CHARGING, Metric.RUNTIME_HOURS, Metric.POWER_STATUS),
     EquipmentType.ENVIRONMENT: (Metric.SHELTER_TEMP, Metric.SHELTER_HUMIDITY, Metric.DOOR,
                                 Metric.RAINFALL, Metric.STATION_STATUS, Metric.CARBON_SAMPLER,
-                                Metric.TRITIUM_SAMPLER),
+                                Metric.TRITIUM_SAMPLER, Metric.LINK_STATUS, Metric.WIND_SPEED,
+                                Metric.WIND_DIRECTION, Metric.WIND_PRESSURE),
 }
 STATUS_METRICS = (Metric.STATUS, Metric.STATION_STATUS)  # values are STATUS_CODES
-VENDOR_CODE_METRICS = (Metric.POWER_STATUS, Metric.CARBON_SAMPLER, Metric.TRITIUM_SAMPLER)
+VENDOR_CODE_METRICS = (Metric.POWER_STATUS, Metric.CARBON_SAMPLER, Metric.TRITIUM_SAMPLER,
+                       Metric.LINK_STATUS)
 METRIC_TYPE = {m: t for t, ms in METRICS_BY_TYPE.items() for m in ms}
 UNITS = {Metric.DOSE_RATE: "µGy/h", Metric.DOSE_RATE_AVG: "µGy/h", Metric.DOSE_RATE_STD: "µGy/h",
          Metric.BATTERY_VOLTAGE: "V", Metric.BATTERY_LEVEL: "%", Metric.RUNTIME_HOURS: "h",
@@ -101,7 +107,9 @@ METRIC_LABELS = {Metric.DOSE_RATE: "γ瞬时值", Metric.DOSE_RATE_AVG: "γ平�
                  Metric.SHELTER_TEMP: "方舱温度", Metric.SHELTER_HUMIDITY: "方舱湿度",
                  Metric.DOOR: "方舱门", Metric.RAINFALL: "雨量", Metric.POWER_STATUS: "电源状态",
                  Metric.STATION_STATUS: "总状态", Metric.CARBON_SAMPLER: "碳取样状态",
-                 Metric.TRITIUM_SAMPLER: "氚取样状态"}
+                 Metric.TRITIUM_SAMPLER: "氚取样状态", Metric.LINK_STATUS: "通讯状态",
+                 Metric.WIND_SPEED: "风速", Metric.WIND_DIRECTION: "风向",
+                 Metric.WIND_PRESSURE: "风压"}
 
 
 class StationDevice(BaseModel):
@@ -137,6 +145,16 @@ class Station(BaseModel):
     battery_charge_minutes: int | None = Field(default=None, gt=0)
     battery_runtime_hours: float | None = Field(default=None, gt=0)  # nominal reference runtime
     has_rain_gauge: bool = False
+    # What the station's feed reports (the real feed differs per station type, see
+    # docs/mqtt-ghmes.md). Analyses skip what is not monitored instead of reporting a gap.
+    has_backup_power: bool = True     # battery voltage monitored (<site>-BAT-01 exists)
+    reports_charging: bool = True     # charging state (slow-recharge rule)
+    reports_runtime: bool = True      # reference runtime (runtime-drop rule)
+    # Identity in the main server's ghmes/signal feed: signalCode (preferred over the
+    # station code at the start of signalName) and, per deviceCode, the fieldNames it sends
+    # (documentation and simulator; empty = every mapped field from one device).
+    signal_code: str | None = None
+    feed: dict[str, list[str]] = Field(default_factory=dict)
     enabled: bool = True
     backup_power_id: str | None = Field(default=None, pattern=ID_PATTERN)
     environment_id: str | None = Field(default=None, pattern=ID_PATTERN)
@@ -181,7 +199,7 @@ class Station(BaseModel):
         return [d for d in self.devices if d.enabled]
 
     def equipment_type(self, equipment_id: str) -> EquipmentType | None:
-        if equipment_id == self.backup_power_id:
+        if equipment_id == self.backup_power_id and self.has_backup_power:
             return EquipmentType.BACKUP_POWER
         if equipment_id == self.environment_id:
             return EquipmentType.ENVIRONMENT
@@ -195,19 +213,22 @@ class Station(BaseModel):
             if device_id is None:
                 raise ValueError(f"{metric} needs a detector id")
             return device_id
+        if kind is EquipmentType.BACKUP_POWER and not self.has_backup_power:
+            raise ValueError(f"{self.station_id} has no monitored backup power")
         return self.backup_power_id if kind is EquipmentType.BACKUP_POWER \
             else self.environment_id  # type: ignore[return-value]
 
     def equipment_ids(self) -> list[str]:
-        return [d.device_id for d in self.devices] + [self.backup_power_id,  # type: ignore[list-item]
-                                                      self.environment_id]
+        backup = [self.backup_power_id] if self.has_backup_power else []
+        return [d.device_id for d in self.devices] + backup + [self.environment_id]  # type: ignore[list-item]
 
     def series(self) -> list[tuple[str, str, str]]:
         """Every IoTDB series of this station (site, equipment, metric)."""
         out = [(self.station_id, d.device_id, m.value) for d in self.devices
                for m in METRICS_BY_TYPE[EquipmentType.DETECTOR]]
-        out += [(self.station_id, self.backup_power_id, m.value)  # type: ignore[misc]
-                for m in METRICS_BY_TYPE[EquipmentType.BACKUP_POWER]]
+        if self.has_backup_power:
+            out += [(self.station_id, self.backup_power_id, m.value)  # type: ignore[misc]
+                    for m in METRICS_BY_TYPE[EquipmentType.BACKUP_POWER]]
         return out + [(self.station_id, self.environment_id, m.value)  # type: ignore[misc]
                       for m in METRICS_BY_TYPE[EquipmentType.ENVIRONMENT]]
 
@@ -228,8 +249,10 @@ class AuxiliarySource(BaseModel):
 
     source_id: str = Field(pattern=ID_PATTERN)  # e.g. M01, MET01
     name: str
-    kind: Literal["vehicle", "weather_tower", "other"] = "other"
+    kind: Literal["vehicle", "weather_tower", "sampler", "other"] = "other"
     equipment_id: str | None = Field(default=None, pattern=ID_PATTERN)  # default <id>-01
+    signal_code: str | None = None   # signalCode in ghmes/signal
+    feed_device: str | None = None   # its deviceCode (simulator)
     channels: list[AuxiliaryChannel] = Field(default_factory=list)
     simulation: dict[str, Any] | None = Field(default=None, exclude=True)  # simulator only
 

@@ -71,13 +71,13 @@ async def test_mqtt_round_trip():
                                                       realtime=False, topic_prefix=prefix,
                                                       clock=lambda: now))
     for _ in range(50):
-        if pipe.stats.written >= 30 * 16 and pipe.watermark == 90:
+        if pipe.stats.written >= 30 * 20 and pipe.watermark == 90:
             break
         await asyncio.sleep(0.1)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
-    # 30 instants x 3 units: detector 5 values, battery 5, environment 6 (no rain gauge)
-    assert sent == 90 and pipe.stats.written == 30 * 16 and not pipe.stats.rejected
+    # 30 instants x 3 units: detector 5 values, battery 5, environment 10 (no rain gauge)
+    assert sent == 90 and pipe.stats.written == 30 * 20 and not pipe.stats.rejected
     assert pipe.watermark == 90
 
 
@@ -109,6 +109,8 @@ async def test_mqtt_round_trip_ghmes():
         await asyncio.sleep(0.1)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
-    # one snapshot per instant; detector 5, battery 6 (raw power code + ac_power), environment 6
-    assert sent == 30 and pipe.stats.written == 30 * 17 and not pipe.stats.rejected
-    assert pipe.watermark == last and len(store.data[("ST01", "ST01-DET-01", "dose_rate")]) == 30
+    # one snapshot per instant with every mapped field (no `feed` given): detector 5,
+    # battery 3 (voltage, raw power code, ac_power), environment 10 (no rain gauge)
+    assert sent == 30 and pipe.stats.written == 30 * 18 and not pipe.stats.rejected
+    points = store.data[("ST01", "ST01-DET-01", "dose_rate")]  # after the final flush
+    assert pipe.watermark == max(points) and len(points) == 30

@@ -46,12 +46,12 @@ async def test_system_info_workflow(make_client):
     stages = [d["label"] for k, d in events if k == "stage"]
     assert stages[:2] == ["识别意图", "工作流：MES 系统信息"] and stages[-1] == "生成回答"
     result = next(d for k, d in events if k == "result")
-    assert result["type"] == "system_info" and result["counts"]["total"] == 18
+    assert result["type"] == "system_info" and result["counts"]["total"] == 17
     assert result["counts"]["fault"] == 1 and result["counts"]["on_battery"] == 1
     done = events[-1][1]
     assert done["workflow"] == "system_info" and done["message"]["citations"][0]["ref"] == 1
     facts = llm.calls[-1]["messages"][-1].content
-    assert "全网站点运行状态" in facts and '"AS08"' in facts and "设备故障" in facts
+    assert "全网站点运行状态" in facts and '"AS11"' in facts and "设备故障" in facts
     sessions = (await client.get("/sessions", headers=CLIENT_A)).json()
     assert sessions[0]["workflow"] == "system_info"
 
@@ -92,26 +92,25 @@ async def test_dose_assessment_needs_a_station(make_client):
 
 
 async def test_dose_assessment_comparisons(make_client):
-    client, llm = await make_client([params(site_ids=["AS06"]), AIMessage(content="评估 [1]。")])
-    events = await chat(client, "评估 AS06 最近1天的剂量率，对比上月与去年同期")
+    client, llm = await make_client([params(site_ids=["AS02"]), AIMessage(content="评估 [1]。")])
+    events = await chat(client, "评估 AS02 最近1天的剂量率，对比上月与去年同期")
     assert events[-1][1]["workflow"] == "dose_assessment"
     facts = llm.calls[-1]["messages"][-1].content
     data = json.loads(facts[facts.index("[{"):])
     entry = data[0]
-    assert entry["设备"] == "AS06-DET-01" and entry["本期"]["样本数"] > 1000
+    assert entry["设备"] == "AS02-DET-01" and entry["本期"]["样本数"] > 1000
     assert entry["上月同期"]["状态"].startswith("无历史数据")       # never 0
-    assert entry["阈值"] == {"一级": 0.25, "二级": 0.4} and entry["本底值"] == 0.064
+    assert entry["阈值"] == {"一级": 0.25, "二级": 0.4} and entry["本底值"] == 0.095
 
 
 async def test_maintenance_advice_workflow(make_client):
     client, llm = await make_client([params(), AIMessage(content="优先 AS03 [1]。")])
     events = await chat(client, "逐站分析设备健康，给出维修建议与优先级")
     result = next(d for k, d in events if k == "result")
-    assert result["counts"] == {"inspect": 3, "watch": 5, "insufficient_data": 2, "normal": 8}
+    assert result["counts"] == {"inspect": 3, "watch": 4, "insufficient_data": 2, "normal": 8}
     facts = llm.calls[-1]["messages"][-1].content
     order = [line for line in facts.split('"站点": "')[1:]]
-    assert order[0].startswith("AS03") or order[0].startswith("AS06") \
-        or order[0].startswith("AS08")   # inspect first
+    assert order[0][:4] in ("AS02", "AS03", "AS11")  # inspect first
     assert len(llm.calls) == 2  # parameters + narration: no model call per station
 
 

@@ -1,5 +1,5 @@
 {
- "_comment": "Station directory snapshot (codes and names from docs/原型/打开工作站.html; the mobile monitoring vehicle M01 and the weather tower MET01 are not fixed stations: they are auxiliary_sources, stored as reported without maintenance rules; their channels come from the ghmes/signal sample, tower units not given in the sample). Thresholds, voltages, runtimes and every 'simulation' block are SYNTHETIC: replace with the main server's real configuration. Leave dose_l1/dose_l2 or battery_warn_v/battery_alarm_v out when not provided: the analysis then reports a configuration gap instead of guessing (AS13 shows this). Scripted events use ago_hours relative to the simulator start, so the last 24 h always contain the demo scenario.",
+ "_comment": "Station directory snapshot, built from the main server's ghmes/signal sample (2026-11-30): 17 fixed stations with their signalCode, the deviceCodes their channels come from (stationN = full station; gwd 高温堆 + hnDCS 华能DCS = dose rate, gamma status, link status and local weather only; the three 华能新增子站 have no code in the feed and are named HN01-HN03 here), and, per deviceCode, the fieldNames each sends (feed). Auxiliary sources (monitoring vehicle M01, weather tower MET01, waste-liquid samplers WS01-WS05) are stored as reported, without maintenance rules. has_backup_power / reports_charging / reports_runtime follow the feed. Thresholds, voltages, runtimes, comm types and every 'simulation' block are SYNTHETIC: replace them with the main server's configuration. Leave dose_l1/dose_l2 or battery_warn_v/battery_alarm_v out when not provided: the analysis then reports a configuration gap instead of guessing (AS13 shows this). Scripted events use ago_hours relative to the simulator start.",
  "stations": [
   {
    "station_id": "AS01",
@@ -7,6 +7,10 @@
    "station_type": "厂区固定站",
    "comm_type": "fiber",
    "comm_id": "COM-AS01",
+   "signal_code": "sig-001",
+   "feed": {
+    "station1": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "carbon_status", "tritium_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.09,
@@ -18,7 +22,9 @@
    "battery_drop_minutes": 60,
    "battery_charge_minutes": 120,
    "battery_runtime_hours": 24,
-   "has_rain_gauge": true,
+   "reports_charging": false,
+   "reports_runtime": false,
+   "has_rain_gauge": false,
    "devices": [
     {
      "device_id": "AS01-DET-01",
@@ -28,7 +34,7 @@
      "simulation": {
       "baseline": 0.09,
       "noise": 0.03,
-      "rain_effect": 0.01,
+      "rain_effect": 0.0,
       "events": [
        {
         "type": "elevation",
@@ -48,25 +54,18 @@
     }
    ],
    "simulation": {
+    "shelter": {
+     "temperature": 23.0,
+     "humidity": 52.0
+    },
+    "events": [],
     "battery": {
      "float_v": 12.15,
      "rest_v": 12.0,
      "discharge_v_per_h": 0.12,
      "charge_minutes": 120,
      "runtime_hours": 24
-    },
-    "shelter": {
-     "temperature": 23.0,
-     "humidity": 52.0
-    },
-    "events": [
-     {
-      "type": "rain",
-      "ago_hours": 21,
-      "minutes": 150,
-      "mm_per_hour": 2.0
-     }
-    ]
+    }
    }
   },
   {
@@ -75,6 +74,10 @@
    "station_type": "厂区固定站",
    "comm_type": "fiber",
    "comm_id": "COM-AS02",
+   "signal_code": "sig-002",
+   "feed": {
+    "station2": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.095,
@@ -86,6 +89,8 @@
    "battery_drop_minutes": 60,
    "battery_charge_minutes": 120,
    "battery_runtime_hours": 24,
+   "reports_charging": false,
+   "reports_runtime": false,
    "has_rain_gauge": false,
    "devices": [
     {
@@ -102,26 +107,36 @@
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
     },
-    "events": []
+    "events": [
+     {
+      "type": "ac_loss",
+      "ago_hours": 5,
+      "minutes": 600
+     }
+    ],
+    "battery": {
+     "float_v": 12.15,
+     "rest_v": 12.0,
+     "discharge_v_per_h": 0.2,
+     "charge_minutes": 120,
+     "runtime_hours": 24
+    }
    }
   },
   {
    "station_id": "AS03",
-   "name": "升压站南部",
+   "name": "氢气升压站南部",
    "station_type": "厂区固定站",
    "comm_type": "fiber",
    "comm_id": "COM-AS03",
+   "signal_code": "sig-003",
+   "feed": {
+    "station3": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "carbon_status", "tritium_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.09,
@@ -133,6 +148,8 @@
    "battery_drop_minutes": 60,
    "battery_charge_minutes": 120,
    "battery_runtime_hours": 24,
+   "reports_charging": false,
+   "reports_runtime": false,
    "has_rain_gauge": false,
    "devices": [
     {
@@ -162,26 +179,30 @@
     }
    ],
    "simulation": {
+    "shelter": {
+     "temperature": 23.0,
+     "humidity": 52.0
+    },
+    "events": [],
     "battery": {
      "float_v": 12.15,
      "rest_v": 12.0,
      "discharge_v_per_h": 0.12,
      "charge_minutes": 120,
      "runtime_hours": 24
-    },
-    "shelter": {
-     "temperature": 23.0,
-     "humidity": 52.0
-    },
-    "events": []
+    }
    }
   },
   {
    "station_id": "BS01",
-   "name": "栗隔村",
+   "name": "渠隔村",
    "station_type": "厂外固定站",
    "comm_type": "4g",
    "comm_id": "COM-BS01",
+   "signal_code": "sig-004",
+   "feed": {
+    "station4": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.088,
@@ -193,6 +214,8 @@
    "battery_drop_minutes": 60,
    "battery_charge_minutes": 120,
    "battery_runtime_hours": 24,
+   "reports_charging": false,
+   "reports_runtime": false,
    "has_rain_gauge": false,
    "devices": [
     {
@@ -209,18 +232,18 @@
     }
    ],
    "simulation": {
+    "shelter": {
+     "temperature": 23.0,
+     "humidity": 52.0
+    },
+    "events": [],
     "battery": {
      "float_v": 12.15,
      "rest_v": 12.0,
      "discharge_v_per_h": 0.12,
      "charge_minutes": 120,
      "runtime_hours": 24
-    },
-    "shelter": {
-     "temperature": 23.0,
-     "humidity": 52.0
-    },
-    "events": []
+    }
    }
   },
   {
@@ -229,6 +252,10 @@
    "station_type": "厂外固定站",
    "comm_type": "4g",
    "comm_id": "COM-BS02",
+   "signal_code": "sig-005",
+   "feed": {
+    "station5": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "carbon_status", "tritium_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.082,
@@ -240,6 +267,8 @@
    "battery_drop_minutes": 60,
    "battery_charge_minutes": 120,
    "battery_runtime_hours": 24,
+   "reports_charging": false,
+   "reports_runtime": false,
    "has_rain_gauge": false,
    "devices": [
     {
@@ -262,18 +291,18 @@
     }
    ],
    "simulation": {
+    "shelter": {
+     "temperature": 23.0,
+     "humidity": 52.0
+    },
+    "events": [],
     "battery": {
      "float_v": 12.15,
      "rest_v": 12.0,
      "discharge_v_per_h": 0.12,
      "charge_minutes": 120,
      "runtime_hours": 24
-    },
-    "shelter": {
-     "temperature": 23.0,
-     "humidity": 52.0
-    },
-    "events": []
+    }
    }
   },
   {
@@ -282,6 +311,10 @@
    "station_type": "厂外固定站",
    "comm_type": "4g",
    "comm_id": "COM-BS03",
+   "signal_code": "sig-006",
+   "feed": {
+    "station6": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.086,
@@ -293,6 +326,8 @@
    "battery_drop_minutes": 60,
    "battery_charge_minutes": 120,
    "battery_runtime_hours": 24,
+   "reports_charging": false,
+   "reports_runtime": false,
    "has_rain_gauge": false,
    "devices": [
     {
@@ -304,65 +339,77 @@
       "baseline": 0.086,
       "noise": 0.03,
       "rain_effect": 0.0,
-      "events": []
+      "events": [
+       {
+        "type": "comm_loss",
+        "ago_hours": 9,
+        "minutes": 30
+       }
+      ]
      }
     }
    ],
    "simulation": {
+    "shelter": {
+     "temperature": 23.0,
+     "humidity": 52.0
+    },
+    "events": [
+     {
+      "type": "battery_drain",
+      "ago_hours": 8,
+      "minutes": 90,
+      "v_per_h": 0.5
+     }
+    ],
     "battery": {
      "float_v": 12.15,
      "rest_v": 12.0,
      "discharge_v_per_h": 0.12,
      "charge_minutes": 120,
      "runtime_hours": 24
-    },
-    "shelter": {
-     "temperature": 23.0,
-     "humidity": 52.0
-    },
-    "events": []
+    }
    }
   },
   {
    "station_id": "AS11",
-   "name": "高温堆东北角",
+   "name": "高温堆双围墙东北角",
    "station_type": "厂区固定站",
    "comm_type": "fiber",
    "comm_id": "COM-AS11",
+   "signal_code": "sig-007",
+   "feed": {
+    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
+    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.1,
    "dose_l1": 0.25,
    "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
-   "has_rain_gauge": false,
+   "has_backup_power": false,
+   "has_rain_gauge": true,
    "devices": [
     {
      "device_id": "AS11-DET-01",
      "name": "AS11 γ剂量率探测器",
      "serial_no": "SN-AS11-0001",
-     "calibration_valid_until": "2026-08-31",
+     "calibration_valid_until": "2027-06-30",
      "simulation": {
       "baseline": 0.1,
       "noise": 0.03,
       "rain_effect": 0.0,
-      "events": []
+      "events": [
+       {
+        "type": "fault",
+        "ago_hours": 1.5,
+        "minutes": 180
+       }
+      ]
      }
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
@@ -372,21 +419,21 @@
   },
   {
    "station_id": "AS12",
-   "name": "高温堆西南角",
+   "name": "高温堆双围墙西南拐角",
    "station_type": "厂区固定站",
    "comm_type": "fiber",
    "comm_id": "COM-AS12",
+   "signal_code": "sig-008",
+   "feed": {
+    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
+    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.085,
    "dose_l1": 0.25,
    "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
+   "has_backup_power": false,
    "has_rain_gauge": true,
    "devices": [
     {
@@ -403,13 +450,6 @@
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
@@ -430,15 +470,15 @@
    "station_type": "厂区固定站",
    "comm_type": "fiber",
    "comm_id": "COM-AS13",
+   "signal_code": "sig-009",
+   "feed": {
+    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
+    "hnDCS": ["wind_speed", "wind_direction", "wind_pressure"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.074,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
+   "has_backup_power": false,
    "has_rain_gauge": false,
    "devices": [
     {
@@ -455,13 +495,6 @@
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
@@ -475,18 +508,18 @@
    "station_type": "厂外固定站",
    "comm_type": "4g",
    "comm_id": "COM-BS11",
+   "signal_code": "sig-010",
+   "feed": {
+    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
+    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.078,
    "dose_l1": 0.25,
    "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
-   "has_rain_gauge": false,
+   "has_backup_power": false,
+   "has_rain_gauge": true,
    "devices": [
     {
      "device_id": "BS11-DET-01",
@@ -496,34 +529,22 @@
      "simulation": {
       "baseline": 0.078,
       "noise": 0.03,
-      "rain_effect": 0.0,
+      "rain_effect": 0.004,
       "events": []
      }
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
     },
     "events": [
      {
-      "type": "ac_loss",
-      "ago_hours": 16,
-      "minutes": 180
-     },
-     {
-      "type": "slow_charge",
-      "ago_hours": 13.2,
-      "minutes": 30,
-      "factor": 2.5
+      "type": "rain",
+      "ago_hours": 21,
+      "minutes": 150,
+      "mm_per_hour": 2.0
      }
     ]
    }
@@ -534,24 +555,24 @@
    "station_type": "厂外固定站",
    "comm_type": "4g",
    "comm_id": "COM-BS12",
+   "signal_code": "sig-011",
+   "feed": {
+    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
+    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.081,
    "dose_l1": 0.25,
    "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
-   "has_rain_gauge": false,
+   "has_backup_power": false,
+   "has_rain_gauge": true,
    "devices": [
     {
      "device_id": "BS12-DET-01",
      "name": "BS12 γ剂量率探测器",
      "serial_no": "SN-BS12-0001",
-     "calibration_valid_until": "2027-06-30",
+     "calibration_valid_until": "2026-08-31",
      "simulation": {
       "baseline": 0.081,
       "noise": 0.03,
@@ -561,13 +582,6 @@
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
@@ -577,22 +591,22 @@
   },
   {
    "station_id": "BS13",
-   "name": "东墩村",
+   "name": "东敦村",
    "station_type": "厂外固定站",
    "comm_type": "4g",
    "comm_id": "COM-BS13",
+   "signal_code": "sig-012",
+   "feed": {
+    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
+    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.088,
    "dose_l1": 0.25,
    "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
-   "has_rain_gauge": false,
+   "has_backup_power": false,
+   "has_rain_gauge": true,
    "devices": [
     {
      "device_id": "BS13-DET-01",
@@ -614,13 +628,6 @@
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
@@ -634,18 +641,18 @@
    "station_type": "厂外固定站",
    "comm_type": "4g",
    "comm_id": "COM-BS14",
+   "signal_code": "sig-013",
+   "feed": {
+    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
+    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.075,
    "dose_l1": 0.25,
    "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
-   "has_rain_gauge": false,
+   "has_backup_power": false,
+   "has_rain_gauge": true,
    "devices": [
     {
      "device_id": "BS14-DET-01",
@@ -656,18 +663,17 @@
       "baseline": 0.075,
       "noise": 0.03,
       "rain_effect": 0.0,
-      "events": []
+      "events": [
+       {
+        "type": "stuck",
+        "ago_hours": 12,
+        "minutes": 180
+       }
+      ]
      }
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
@@ -681,18 +687,18 @@
    "station_type": "厂外固定站",
    "comm_type": "4g",
    "comm_id": "COM-BS15",
+   "signal_code": "sig-014",
+   "feed": {
+    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
+    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
    "background_dose": 0.079,
    "dose_l1": 0.25,
    "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
-   "has_rain_gauge": false,
+   "has_backup_power": false,
+   "has_rain_gauge": true,
    "devices": [
     {
      "device_id": "BS15-DET-01",
@@ -714,13 +720,6 @@
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
@@ -729,229 +728,109 @@
    }
   },
   {
-   "station_id": "AS04",
-   "name": "监测站 04",
-   "station_type": "厂区固定站",
-   "comm_type": "fiber",
-   "comm_id": "COM-AS04",
+   "station_id": "HN01",
+   "name": "华能新增子站1",
+   "station_type": "华能新增子站",
+   "signal_code": "sig-023",
+   "feed": {
+    "hnDCS": ["gamma_avg", "precipitation", "wind_speed", "wind_direction", "wind_pressure", "gamma_status"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
-   "background_dose": 0.07,
+   "background_dose": 0.08,
    "dose_l1": 0.25,
    "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
-   "has_rain_gauge": false,
-   "devices": [
-    {
-     "device_id": "AS04-DET-01",
-     "name": "AS04 γ剂量率探测器",
-     "serial_no": "SN-AS04-0001",
-     "calibration_valid_until": "2027-06-30",
-     "simulation": {
-      "baseline": 0.07,
-      "noise": 0.03,
-      "rain_effect": 0.0,
-      "events": [
-       {
-        "type": "stuck",
-        "ago_hours": 12,
-        "minutes": 180
-       }
-      ]
-     }
-    }
-   ],
-   "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
-    "shelter": {
-     "temperature": 23.0,
-     "humidity": 52.0
-    },
-    "events": []
-   }
-  },
-  {
-   "station_id": "AS05",
-   "name": "监测站 05",
-   "station_type": "厂区固定站",
-   "comm_type": "fiber",
-   "comm_id": "COM-AS05",
-   "sampling_interval_s": 60,
-   "calibration_factor": 1.0,
-   "background_dose": 0.068,
-   "dose_l1": 0.25,
-   "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
-   "has_rain_gauge": false,
-   "devices": [
-    {
-     "device_id": "AS05-DET-01",
-     "name": "AS05 γ剂量率探测器",
-     "serial_no": "SN-AS05-0001",
-     "calibration_valid_until": "2027-06-30",
-     "simulation": {
-      "baseline": 0.068,
-      "noise": 0.03,
-      "rain_effect": 0.0,
-      "events": [
-       {
-        "type": "comm_loss",
-        "ago_hours": 9,
-        "minutes": 30
-       }
-      ]
-     }
-    }
-   ],
-   "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
-    "shelter": {
-     "temperature": 23.0,
-     "humidity": 52.0
-    },
-    "events": [
-     {
-      "type": "battery_drain",
-      "ago_hours": 8,
-      "minutes": 90,
-      "v_per_h": 0.5
-     }
-    ]
-   }
-  },
-  {
-   "station_id": "AS06",
-   "name": "监测站 06",
-   "station_type": "厂区固定站",
-   "comm_type": "fiber",
-   "comm_id": "COM-AS06",
-   "sampling_interval_s": 60,
-   "calibration_factor": 1.0,
-   "background_dose": 0.064,
-   "dose_l1": 0.25,
-   "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
+   "has_backup_power": false,
    "has_rain_gauge": true,
    "devices": [
     {
-     "device_id": "AS06-DET-01",
-     "name": "AS06 γ剂量率探测器",
-     "serial_no": "SN-AS06-0001",
+     "device_id": "HN01-DET-01",
+     "name": "HN01 γ剂量率探测器",
+     "serial_no": "SN-HN01-0001",
      "calibration_valid_until": "2027-06-30",
      "simulation": {
-      "baseline": 0.064,
+      "baseline": 0.08,
       "noise": 0.03,
-      "rain_effect": 0.015,
+      "rain_effect": 0.0,
       "events": []
      }
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
-    },
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
     },
-    "events": [
-     {
-      "type": "ac_loss",
-      "ago_hours": 5,
-      "minutes": 600
-     },
-     {
-      "type": "runtime_drop",
-      "ago_hours": 20,
-      "minutes": 2000,
-      "runtime_hours": 18
-     },
-     {
-      "type": "rain",
-      "ago_hours": 4,
-      "minutes": 90,
-      "mm_per_hour": 2.5
-     }
-    ]
+    "events": []
    }
   },
   {
-   "station_id": "AS08",
-   "name": "监测站 08",
-   "station_type": "厂区固定站",
-   "comm_type": "fiber",
-   "comm_id": "COM-AS08",
+   "station_id": "HN02",
+   "name": "华能新增子站2",
+   "station_type": "华能新增子站",
+   "signal_code": "sig-024",
+   "feed": {
+    "hnDCS": ["gamma_avg", "precipitation", "wind_speed", "wind_direction", "wind_pressure", "gamma_status"]
+   },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
-   "background_dose": 0.075,
+   "background_dose": 0.08,
    "dose_l1": 0.25,
    "dose_l2": 0.4,
-   "battery_warn_v": 11.6,
-   "battery_alarm_v": 11.2,
-   "battery_drop_v": 0.3,
-   "battery_drop_minutes": 60,
-   "battery_charge_minutes": 120,
-   "battery_runtime_hours": 24,
-   "has_rain_gauge": false,
+   "has_backup_power": false,
+   "has_rain_gauge": true,
    "devices": [
     {
-     "device_id": "AS08-DET-01",
-     "name": "AS08 γ剂量率探测器",
-     "serial_no": "SN-AS08-0001",
+     "device_id": "HN02-DET-01",
+     "name": "HN02 γ剂量率探测器",
+     "serial_no": "SN-HN02-0001",
      "calibration_valid_until": "2027-06-30",
      "simulation": {
-      "baseline": 0.075,
+      "baseline": 0.08,
       "noise": 0.03,
       "rain_effect": 0.0,
-      "events": [
-       {
-        "type": "fault",
-        "ago_hours": 1.5,
-        "minutes": 180
-       }
-      ]
+      "events": []
      }
     }
    ],
    "simulation": {
-    "battery": {
-     "float_v": 12.15,
-     "rest_v": 12.0,
-     "discharge_v_per_h": 0.12,
-     "charge_minutes": 120,
-     "runtime_hours": 24
+    "shelter": {
+     "temperature": 23.0,
+     "humidity": 52.0
     },
+    "events": []
+   }
+  },
+  {
+   "station_id": "HN03",
+   "name": "华能新增子站3",
+   "station_type": "华能新增子站",
+   "signal_code": "sig-025",
+   "feed": {
+    "hnDCS": ["gamma_avg", "precipitation", "wind_speed", "wind_direction", "wind_pressure", "gamma_status"]
+   },
+   "sampling_interval_s": 60,
+   "calibration_factor": 1.0,
+   "background_dose": 0.08,
+   "dose_l1": 0.25,
+   "dose_l2": 0.4,
+   "has_backup_power": false,
+   "has_rain_gauge": true,
+   "devices": [
+    {
+     "device_id": "HN03-DET-01",
+     "name": "HN03 γ剂量率探测器",
+     "serial_no": "SN-HN03-0001",
+     "calibration_valid_until": "2027-06-30",
+     "simulation": {
+      "baseline": 0.08,
+      "noise": 0.03,
+      "rain_effect": 0.0,
+      "events": []
+     }
+    }
+   ],
+   "simulation": {
     "shelter": {
      "temperature": 23.0,
      "humidity": 52.0
@@ -966,7 +845,12 @@
    "name": "环境监测车",
    "kind": "vehicle",
    "equipment_id": "M01-VEH-01",
-   "simulation": {"latitude": 37.1, "longitude": 122.4},
+   "simulation": {
+    "latitude": 37.1,
+    "longitude": 122.4
+   },
+   "signal_code": "sig-016",
+   "feed_device": "car1",
    "channels": [
     {"field": "gamma_dose_rate", "label": "伽马剂量率", "unit": "μSv/h"},
     {"field": "temp", "label": "温度", "unit": "℃"},
@@ -986,9 +870,30 @@
    "name": "100 米气象塔",
    "kind": "weather_tower",
    "equipment_id": "MET01-TWR-01",
-   "simulation": {"events": [{"type": "rain", "ago_hours": 21, "minutes": 150, "mm_per_hour": 2.0},
-                             {"type": "rain", "ago_hours": 10, "minutes": 120, "mm_per_hour": 3.0},
-                             {"type": "rain", "ago_hours": 4, "minutes": 90, "mm_per_hour": 2.5}]},
+   "simulation": {
+    "events": [
+     {
+      "type": "rain",
+      "ago_hours": 21,
+      "minutes": 150,
+      "mm_per_hour": 2.0
+     },
+     {
+      "type": "rain",
+      "ago_hours": 10,
+      "minutes": 120,
+      "mm_per_hour": 3.0
+     },
+     {
+      "type": "rain",
+      "ago_hours": 4,
+      "minutes": 90,
+      "mm_per_hour": 2.5
+     }
+    ]
+   },
+   "signal_code": "sig-017",
+   "feed_device": "weather1",
    "channels": [
     {"field": "wind_dir_10", "label": "10米风向", "unit": null},
     {"field": "wind_speed_10", "label": "10米风速", "unit": null},
@@ -1018,6 +923,66 @@
     {"field": "wind_speed_10_max", "label": "10米最大风速", "unit": null},
     {"field": "wind_dir_80_min", "label": "80米最小风向", "unit": null},
     {"field": "wind_speed_10_pole_max", "label": "10米风杆最大风速", "unit": null}
+   ]
+  },
+  {
+   "source_id": "WS01",
+   "name": "废液采样站1",
+   "kind": "sampler",
+   "equipment_id": "WS01-01",
+   "signal_code": "sig-018",
+   "feed_device": "fyc1",
+   "channels": [
+    {"field": "power_status", "label": "市电状态", "unit": null},
+    {"field": "fault_status", "label": "故障状态", "unit": null}
+   ]
+  },
+  {
+   "source_id": "WS02",
+   "name": "废液采样站2",
+   "kind": "sampler",
+   "equipment_id": "WS02-01",
+   "signal_code": "sig-019",
+   "feed_device": "fyc2",
+   "channels": [
+    {"field": "power_status", "label": "市电状态", "unit": null},
+    {"field": "fault_status", "label": "故障状态", "unit": null}
+   ]
+  },
+  {
+   "source_id": "WS03",
+   "name": "废液采样站3",
+   "kind": "sampler",
+   "equipment_id": "WS03-01",
+   "signal_code": "sig-020",
+   "feed_device": "fyc2",
+   "channels": [
+    {"field": "power_status", "label": "市电状态", "unit": null},
+    {"field": "fault_status", "label": "故障状态", "unit": null}
+   ]
+  },
+  {
+   "source_id": "WS04",
+   "name": "废液采样站4",
+   "kind": "sampler",
+   "equipment_id": "WS04-01",
+   "signal_code": "sig-021",
+   "feed_device": "fyc2",
+   "channels": [
+    {"field": "power_status", "label": "市电状态", "unit": null},
+    {"field": "fault_status", "label": "故障状态", "unit": null}
+   ]
+  },
+  {
+   "source_id": "WS05",
+   "name": "废液采样站5",
+   "kind": "sampler",
+   "equipment_id": "WS05-01",
+   "signal_code": "sig-022",
+   "feed_device": "fyc2",
+   "channels": [
+    {"field": "power_status", "label": "市电状态", "unit": null},
+    {"field": "fault_status", "label": "故障状态", "unit": null}
    ]
   }
  ]

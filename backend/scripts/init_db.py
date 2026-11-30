@@ -71,7 +71,8 @@ def main() -> None:
         try:
             stations, auxiliary = load_directory(s.stations_file)
             series = [x for st in stations for x in st.series()] + \
-                [x for a in auxiliary for x in a.series()] + [WATERMARK_SERIES]
+                [x for a in auxiliary for x in a.series()] + \
+                [WATERMARK_SERIES, ("_sys", "ghmes", "server_running")]  # + main server heartbeat
             result = run(db.ensure_schema(series))
             _common.ok(f"{s.iotdb_root}: {len(stations)} stations, {len(auxiliary)} auxiliary "
                        "sources, series "

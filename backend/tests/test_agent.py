@@ -73,15 +73,15 @@ async def test_station_tool_reads_iotdb(make_client):
 
 async def test_maintenance_and_work_order_tools(make_client):
     client, llm = await make_client([
-        tool_call("run_maintenance_check", {"station_id": "AS06"}, "c1"),
-        tool_call("get_work_orders", {"station_id": "AS06"}, "c2"),
-        AIMessage(content="AS06 建议检修 [1]，暂无工单 [2]。"),
+        tool_call("run_maintenance_check", {"station_id": "AS02"}, "c1"),
+        tool_call("get_work_orders", {"station_id": "AS02"}, "c2"),
+        AIMessage(content="AS02 建议检修 [1]，暂无工单 [2]。"),
     ])
-    out = await client.post("/chat", json={"message": "AS06 要不要检修", "stream": False},
+    out = await client.post("/chat", json={"message": "AS02 要不要检修", "stream": False},
                             headers=ALICE)
     assert out.json()["message"]["tools_used"] == ["get_work_orders", "run_maintenance_check"]
     check = llm.calls[1]["messages"][-1].content
-    assert '"health_level":"inspect"' in check and "BACKUP-RUNTIME-DROP" in check
+    assert '"health_level":"inspect"' in check and "BACKUP-VOLTAGE-ALARM" in check
     assert "没有工单记录" in llm.calls[2]["messages"][-1].content
 
 

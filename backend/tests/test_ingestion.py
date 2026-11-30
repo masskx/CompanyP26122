@@ -42,7 +42,7 @@ def test_telemetry_v1_round_trip():
     got = {m.metric: m.value for m in FMT.parse(raw)}
     assert got == {"dose_rate": 0.286, "dose_rate_avg": 0.269, "status": 1.0, "comm": 1.0}
     assert FMT.last_sequence == 42 and {m.time for m in FMT.parse(raw)} == {NOW}
-    battery = FMT.parse(FMT.encode("AS06", "AS06-BAT-01", NOW, {
+    battery = FMT.parse(FMT.encode("AS02", "AS02-BAT-01", NOW, {
         "battery_voltage": 12.03, "ac_power": "off", "charging": False, "runtime_hours": 18}))
     assert {m.metric: m.value for m in battery} == {"battery_voltage": 12.03, "ac_power": 0.0,
                                                    "charging": 0.0, "runtime_hours": 18.0}

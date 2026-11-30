@@ -96,7 +96,7 @@ python scripts/simulate.py                 # keep it running (or --hours 26 --no
 
 # 6. try the analysis the main server will call
 python scripts/analyze.py --all            # one line per station
-python scripts/analyze.py --site AS06      # findings, actions, explanation
+python scripts/analyze.py --site AS02      # findings, actions, explanation
 
 # 7. knowledge base (sample corpus; see data/knowledge/README.md)
 python scripts/build_knowledge.py
@@ -111,6 +111,15 @@ python scripts/check.py --api http://127.0.0.1:8000
 With the frontend: start the Go `main_server` with
 `COMPUTE_SERVICE_BASE_URL=http://127.0.0.1:8000` (its `/api/v1/assistant/chat` proxies to this
 service), then `npm run dev` in `frontend/`.
+
+**Updating to the main server's real feed (2026-11-30 sample):**
+1. In `.env`, set:
+   - `MQTT_TOPICS=["ghmes/signal", "ghmes/server/status"]`;
+   - `MQTT_CLIENT_ID=ghmes-compute-ingest`;
+   - the broker account (`MQTT_USERNAME`, `MQTT_PASSWORD`).
+2. Recreate the IoTDB series for the new station list and metrics:
+   `python scripts/simulate.py --purge --yes`, then `python scripts/init_db.py --only iotdb`,
+   then `python scripts/simulate.py`.
 
 **Updating to the ghmes/signal format** (the MQTT administrator's message):
 1. In `.env`, set `INGEST_PARSER=ghmes` and `MQTT_TOPICS=["ghmes/signal"]` (or re-copy
@@ -191,16 +200,26 @@ production uses the local vLLM and a private embedding service. vLLM must allow 
 ## MQTT: the main server's ghmes/signal snapshots
 
 ```text
-main server -> Mosquitto ghmes/signal -> scripts/ingest_mqtt.py -> IoTDB (+ watermark)
-scripts/simulate.py --target mqtt publishes the same format; by default it writes straight
+main server -> broker ghmes/signal (+ ghmes/server/status heartbeat)
+            -> scripts/ingest_mqtt.py -> IoTDB (+ watermark)
+scripts/simulate.py --target mqtt publishes the same shape; by default it writes straight
 to IoTDB through the same parser
 ```
 
-The format is the one the MQTT administrator sent: a JSON array with one snapshot per station,
-monitoring vehicle and weather tower, each with `dataTime` (local time) and `channels`
-(`fieldName`, `value`, `unit`, `commStatus`). [docs/mqtt-ghmes.md](docs/mqtt-ghmes.md)
-explains the mapping and the open questions. The mapping lives in `data/mqtt/ghmes.json`, so
-a renamed field or a new status code needs no code change.
+The format is the main server's: one JSON array per instant, with one snapshot per station
+(17), the monitoring vehicle, the weather tower and the 5 waste-liquid samplers. Each snapshot
+has a `dataTime` in local time, and `channels` with `deviceCode`, `fieldName`, `value`, `unit`,
+`status` and `commStatus`.
+- **Mapping:** [docs/mqtt-ghmes.md](docs/mqtt-ghmes.md) explains it and lists the open
+  questions.
+- **Where it lives:** `data/mqtt/ghmes.json` holds the field mapping and `data/stations.json`
+  the stations, signal codes and per-station feed. A renamed field or a new status code needs
+  no code change.
+
+**Connecting to the main server's broker** (in `.env`):
+- `MQTT_HOST`, `MQTT_PORT`, `MQTT_USERNAME`, `MQTT_PASSWORD`;
+- a unique `MQTT_CLIENT_ID`, e.g. `ghmes-compute-ingest`. The main server itself uses
+  `ghmes-server`, and a duplicate id disconnects it.
 
 ```bash
 python scripts/ingest_mqtt.py --file data/mqtt/ghmes.example.jsonl --dry-run   # the sample

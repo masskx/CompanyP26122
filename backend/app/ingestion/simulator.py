@@ -150,6 +150,7 @@ class StationSimulator:
         sh = p.get("shelter", {})
         self.temp, self.humidity = float(sh.get("temperature", 22)), float(sh.get("humidity", 45))
         self.voltage = self.float_v
+        self.wind_dir = 135.0
         self._ac_was_on = True
         self._charge: tuple[datetime, datetime, float] | None = None  # start, end, from_v
 
@@ -204,6 +205,7 @@ class StationSimulator:
         battery = self._battery(t)  # the battery state evolves even while offline
         if _active(self.spans, t, "station_offline"):
             return t, []
+        g = self.rng.gauss
         rain = _active(self.spans, t, "rain")
         rain_mm_h = float(rain.params.get("mm_per_hour", 1.0)) if rain else 0.0
         hour = t.timestamp() / 3600 % 24
@@ -214,6 +216,11 @@ class StationSimulator:
                "door": "open" if _active(self.spans, t, "door_open") else "closed"}
         if st.has_rain_gauge:
             env["rainfall"] = round(rain_mm_h * self.step.total_seconds() / 3600, 3)
+        # local weather (sent only by stations whose feed has it, e.g. 华能DCS)
+        self.wind_dir = (self.wind_dir + g(0, 4)) % 360
+        env.update(wind_speed=round(max(0.0, 2.5 + 1.5 * (rain_mm_h > 0) + g(0, 0.4)), 2),
+                   wind_direction=round(self.wind_dir, 1),
+                   wind_pressure=round(max(0.0, 4.0 + g(0, 0.5)), 2), link_status=0)
         readings: Readings = []
         statuses = []
         for d in self.detectors:
@@ -226,8 +233,9 @@ class StationSimulator:
         # overall station status (总状态): the worst detector status; samplers report 0
         env["station_status"] = max(statuses, key=_SEVERITY.__getitem__, default="offline")
         env["carbon_sampler"] = env["tritium_sampler"] = 0
-        readings.append((st.backup_power_id, battery,  # type: ignore[arg-type]
-                         {"battery_voltage": "V", "battery_level": "%", "runtime_hours": "h"}))
+        if st.has_backup_power:
+            readings.append((st.backup_power_id, battery,  # type: ignore[arg-type]
+                             {"battery_voltage": "V", "battery_level": "%", "runtime_hours": "h"}))
         readings.append((st.environment_id, env, {}))  # type: ignore[arg-type]
         return t, readings
 
@@ -281,6 +289,8 @@ class AuxiliarySimulator:
         if field.endswith("radiation"):
             sun = max(0.0, math.sin(math.pi * (hour - 6) / 12)) if 6 <= hour <= 18 else 0.0
             return round(sun * (600 if field.startswith("total") else 400) + g(0, 5), 1)
+        if field.endswith("_status"):  # sampler mains / fault codes: 0
+            return 0.0
         if field == "evaporation":
             return round(max(0.0, 0.1 + g(0, 0.02)), 3)
         if field == "gamma_dose_rate":

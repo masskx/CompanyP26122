@@ -99,7 +99,9 @@ class Settings(BaseSettings):
     # ---- Ingestion (simulator / MQTT -> IoTDB) -------------------------------------------
     mqtt_host: str = "127.0.0.1"
     mqtt_port: int = 1883
-    mqtt_topics: list[str] = Field(default_factory=lambda: ["ghmes/signal"])
+    # ghmes/signal: aggregated real-time data; ghmes/server/status: the main server heartbeat
+    mqtt_topics: list[str] = Field(default_factory=lambda: ["ghmes/signal",
+                                                            "ghmes/server/status"])
     mqtt_username: str | None = None
     mqtt_password: SecretStr | None = None
     mqtt_tls: bool = False
