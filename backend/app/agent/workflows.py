@@ -29,7 +29,10 @@ GENERAL = "general"
 WORKFLOWS: dict[str, dict] = {
     "monitoring_report": {
         "title": "生成监测报表", "description": "自选历史数据、统计口径与文件内容",
-        "keywords": ["报表", "导出", "excel", "Excel", "表格", "下载数据"]},
+        # "表格" alone also appears in questions such as “为什么不是表格”; only export
+        # phrases should route to the Excel-report workflow.
+        "keywords": ["报表", "导出", "excel", "Excel", "生成表格", "导出表格",
+                     "表格报表", "下载数据"]},
     "system_info": {
         "title": "MES 系统信息", "description": "查看全网站点、运行状态与监测数据",
         "keywords": ["系统信息", "全网站点", "站点列表", "运行状态", "在线情况", "哪些站点",

@@ -1,0 +1,24 @@
+# Precompute the daily predictive-maintenance batch on the compute server (Docker deploy).
+# User=tpc must be able to run docker (docker group). Install:
+#   sudo cp deploy/systemd/ghmes-maintenance-batch.* /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now ghmes-maintenance-batch.timer
+#
+# Without Docker, replace ExecStart with:
+#   /data/ghmes/.venv/bin/python scripts/analyze_batch.py --date yesterday --wait-watermark 120
+[Unit]
+Description=GHMES predictive maintenance daily batch
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=tpc
+WorkingDirectory=/data/ghmes
+Environment=TZ=Asia/Shanghai
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml --profile batch run --rm -T batch
+Restart=on-failure
+RestartSec=60
+StartLimitBurst=3
+TimeoutStartSec=3600

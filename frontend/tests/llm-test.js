@@ -4,11 +4,11 @@ import OpenAI from "openai";
 import readline from "node:readline";
 
 const client = new OpenAI({
-  baseURL: process.env.VLLM_BASE ?? "http://172.16.103.222:8000/v1",
-  apiKey: process.env.VLLM_KEY ?? "sk-vllm-demo-2026",
+  baseURL: process.env.VLLM_BASE ?? "http://172.30.15.194:8010/v1",
+  apiKey: process.env.VLLM_KEY ?? "sk-ascend-vllm-2026",
 });
 
-const MODEL = "qwen3-14b";
+const MODEL = "qwen3.8-27b";
 const MAX_TOKENS = 512;      // 单轮回复上限
 const CHAR_BUDGET = 20000;   // 历史字符预算（中文≈1.6 字/token，约 12.5k token）
 

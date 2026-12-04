@@ -13,6 +13,7 @@ late or replayed messages never move it backwards.
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import math
@@ -85,7 +86,9 @@ class MqttPublisher:
     def __init__(self, s: Settings) -> None:
         self.s = s
 
-    async def run(self, source: Source) -> int:
+    async def run(self, source: Source, repeat_seconds: float = 0.0) -> int:
+        """Publish source messages. With repeat_seconds, republish the newest snapshot at
+        that cadence (the real main server pushes one 60 s sample every 3 s)."""
         import aiomqtt
 
         count = 0
@@ -93,12 +96,41 @@ class MqttPublisher:
                                   username=self.s.mqtt_username,
                                   password=self.s.mqtt_password.get_secret_value()
                                   if self.s.mqtt_password else None) as client:
-            async def emit(m: RawMessage) -> None:
-                nonlocal count
-                await client.publish(m.topic, m.payload, qos=self.s.mqtt_qos)
-                count += 1
+            if repeat_seconds <= 0:
+                async def emit(m: RawMessage) -> None:
+                    nonlocal count
+                    await client.publish(m.topic, m.payload, qos=self.s.mqtt_qos)
+                    count += 1
 
-            await source.run(emit)
+                await source.run(emit)
+                return count
+
+            latest: RawMessage | None = None
+
+            async def emit(m: RawMessage) -> None:
+                nonlocal latest
+                latest = m
+
+            producer = asyncio.create_task(source.run(emit))
+            try:
+                while not producer.done():
+                    if latest is not None:
+                        await client.publish(latest.topic, latest.payload,
+                                             qos=self.s.mqtt_qos)
+                        count += 1
+                    try:
+                        await asyncio.wait_for(asyncio.shield(producer), repeat_seconds)
+                    except TimeoutError:
+                        pass
+                if producer.exception():
+                    raise producer.exception()  # type: ignore[misc]
+                if latest is not None:
+                    await client.publish(latest.topic, latest.payload, qos=self.s.mqtt_qos)
+                    count += 1
+            finally:
+                producer.cancel()
+                with contextlib.suppress(BaseException):
+                    await producer
         return count
 
 
@@ -137,11 +169,14 @@ class Stats:
     rejected: Counter[str] = field(default_factory=Counter)
     write_failures: int = 0
     dropped: int = 0
+    duplicates: int = 0    # identical topic+payload messages skipped
+    downsampled: int = 0   # measurements skipped by the sample-interval bucket
 
     def as_dict(self) -> dict:
         return {"received": self.received, "written": self.written,
                 "rejected": dict(self.rejected), "write_failures": self.write_failures,
-                "dropped": self.dropped}
+                "dropped": self.dropped, "duplicates": self.duplicates,
+                "downsampled": self.downsampled}
 
 
 class Pipeline:
@@ -152,15 +187,22 @@ class Pipeline:
                  known_devices: set[tuple[str, str]] | None = None, batch_size: int = 500,
                  flush_seconds: float = 1.0, max_buffer: int = 100_000,
                  max_future_skew: timedelta = timedelta(minutes=5),
-                 watermark: int | None = None) -> None:
+                 watermark: int | None = None, sample_interval_seconds: float = 0.0,
+                 deduplicate_messages: bool = True) -> None:
         self.source, self.parser, self.writer = source, parser, writer
         self.known = known_devices
         self.batch_size, self.flush_seconds = batch_size, flush_seconds
         self.max_buffer, self.max_skew = max_buffer, max_future_skew
+        self.sample_interval = sample_interval_seconds
+        self.deduplicate_messages = deduplicate_messages
         self.stats = Stats()
         self._unknown_sites: set[str] = set()
         self._queue: asyncio.Queue[RawMessage | None] = asyncio.Queue(maxsize=10_000)
         self._buffer: list[Measurement] = []
+        self._last_digest: dict[str, bytes] = {}
+        # one measurement per (site, device, metric) per sample-interval bucket, updated only
+        # after a successful IoTDB write
+        self._last_bucket: dict[tuple[str, str, str], int] = {}
         # highest source_sequence received / durably written (the consumption watermark)
         self._pending_seq: int | None = watermark
         self.watermark: int | None = watermark
@@ -181,6 +223,12 @@ class Pipeline:
 
     def _accept(self, msg: RawMessage) -> None:
         self.stats.received += 1
+        if self.deduplicate_messages:
+            digest = hashlib.sha1(msg.topic.encode() + b"\0" + msg.payload).digest()
+            if self._last_digest.get(msg.topic) == digest:
+                self.stats.duplicates += 1
+                return
+            self._last_digest[msg.topic] = digest
         try:
             measurements = self.parser.parse(msg)
         except Rejected as exc:
@@ -205,6 +253,29 @@ class Pipeline:
             del self._buffer[:overflow]
             self.stats.dropped += overflow
 
+    def _sample_batch(self, batch: list[Measurement]
+                      ) -> tuple[list[Measurement], dict[tuple[str, str, str], int]]:
+        """At most one measurement per series per sample-interval bucket. The bucket state is
+        applied to `_last_bucket` only after the write succeeds."""
+        if not self.sample_interval:
+            return batch, {}
+        keep: list[Measurement] = []
+        pending: dict[tuple[str, str, str], int] = {}
+        for m in batch:
+            if (m.site, m.device_id, m.metric) == WATERMARK_SERIES:
+                keep.append(m)
+                continue
+            key = (m.site, m.device_id, m.metric)
+            bucket = int(m.time.timestamp() // self.sample_interval)
+            last = self._last_bucket.get(key)
+            if (last is not None and bucket <= last) or \
+                    (key in pending and bucket <= pending[key]):
+                self.stats.downsampled += 1
+                continue
+            pending[key] = bucket
+            keep.append(m)
+        return keep, pending
+
     async def _flush(self) -> None:
         backoff = 1.0
         if not self._buffer and self._pending_seq is not None and \
@@ -214,8 +285,12 @@ class Pipeline:
                                             datetime.now(UTC), float(self._pending_seq)))
         while self._buffer:
             batch = self._buffer[: self.batch_size]
+            write_batch, pending = self._sample_batch(batch)
+            if not write_batch:
+                del self._buffer[: len(batch)]
+                continue
             try:
-                await self.writer.write(batch)
+                await self.writer.write(write_batch)
             except TimeSeriesError as exc:
                 self.stats.write_failures += 1
                 logger.warning("write failed (%s); retry in %.0fs", exc, backoff)
@@ -223,8 +298,11 @@ class Pipeline:
                 backoff = min(backoff * 2, 30)
                 continue
             del self._buffer[: len(batch)]
-            marks = [m for m in batch if (m.site, m.device_id, m.metric) == WATERMARK_SERIES]
-            self.stats.written += len(batch) - len(marks)
+            for key, bucket in pending.items():
+                self._last_bucket[key] = max(self._last_bucket.get(key, bucket), bucket)
+            marks = [m for m in write_batch
+                     if (m.site, m.device_id, m.metric) == WATERMARK_SERIES]
+            self.stats.written += len(write_batch) - len(marks)
             if marks:
                 self.watermark = int(marks[-1].value)
             if not self._buffer and self._pending_seq is not None and \

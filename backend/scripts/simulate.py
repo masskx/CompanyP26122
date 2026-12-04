@@ -40,6 +40,8 @@ def main() -> None:
     p.add_argument("--hours", type=float, help="history to generate first (default 48)")
     p.add_argument("--no-live", action="store_true", help="exit after the history")
     p.add_argument("--duration", type=float, metavar="MIN", help="stop after N minutes")
+    p.add_argument("--publish-interval", type=float, default=0, metavar="SEC",
+                   help="with --target mqtt, republish the newest 60 s snapshot every N seconds")
     p.add_argument("--station", action="append",
                    help="only these stations (repeatable; no weather tower / vehicle)")
     p.add_argument("--no-auxiliary", action="store_true",
@@ -85,7 +87,8 @@ def main() -> None:
     duration = args.duration * 60 if args.duration else None
 
     if args.target == "mqtt":
-        run(run_until_stopped(MqttPublisher(s).run(source), duration))
+        run(run_until_stopped(
+            MqttPublisher(s).run(source, repeat_seconds=args.publish_interval), duration))
         return
     writer = StdoutWriter() if args.target == "stdout" else db
     pipeline = Pipeline(source, build_format(s), writer, batch_size=s.ingest_batch_size,

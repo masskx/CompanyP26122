@@ -1,0 +1,84 @@
+# Production app stack for the compute server: FastAPI, the MQTT ingester and the nightly
+# precompute job.
+#
+# It does NOT start IoTDB / openGauss / Milvus / vLLM / embedding: those are already installed
+# on the host (see the server install notes). Point .env at them before starting.
+#
+#   cd backend
+#   docker compose -f docker-compose.prod.yml config       # validate
+#   docker compose -f docker-compose.prod.yml build
+#   docker compose -f docker-compose.prod.yml up -d
+#   docker compose -f docker-compose.prod.yml ps
+#   docker compose -f docker-compose.prod.yml logs -f --tail=100
+#
+# Nightly batch (one-shot; not started by `up -d`):
+#   docker compose -f docker-compose.prod.yml --profile batch run --rm -T batch
+#
+# Only the ingester now, backend still local:
+#   docker compose -f docker-compose.prod.yml up -d mqtt-ingest
+#
+# .env is mounted read-only and never baked into the image. The image runs as uid 10001,
+# so the mounted file must be readable by it (e.g. chmod 644 .env).
+#
+# Networking: this stack uses host networking. openGauss's pg_hba only accepts the host /
+# allowed source addresses, so a bridge container cannot reach it; with host networking the
+# API/ingester/batch use the host's 127.0.0.1 or the host IP exactly like a native process.
+# The API therefore binds the host's 8000 directly (no `ports:`); allow 8000 in KSC.
+#
+# Optional build-time mirrors:
+#   PIP_INDEX_URL=... UV_INDEX_URL=... docker compose -f docker-compose.prod.yml build
+
+name: ghmes
+
+x-app: &app
+  image: ghmes-backend:latest
+  build:
+    context: .
+  volumes:
+    - ./.env:/app/.env:ro
+    - ./data:/app/data:ro
+  network_mode: host
+  restart: unless-stopped
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "3"
+
+services:
+  api:
+    <<: *app
+    container_name: ghmes-api
+    command: ["python", "scripts/run.py", "--host", "0.0.0.0", "--port", "8000"]
+    volumes:
+      - ./.env:/app/.env:ro
+      - ./data:/app/data:ro
+      - reports:/app/var/reports
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  mqtt-ingest:
+    <<: *app
+    container_name: ghmes-mqtt-ingest
+    command: ["python", "scripts/ingest_mqtt.py", "--env-file", "/app/.env"]
+    # No ports: it only connects out to the broker and IoTDB.
+    # No HTTP healthcheck; restart: unless-stopped + the watermark in IoTDB show liveness.
+
+  batch:
+    <<: *app
+    container_name: ghmes-batch
+    command: ["python", "scripts/analyze_batch.py", "--date", "yesterday",
+              "--wait-watermark", "120"]
+    restart: "no"
+    profiles: ["batch"]
+    # One-shot: triggered by the systemd timer (or manually with --profile batch run --rm).
+    # It writes the precomputed events to openGauss; the API reads them.
+
+volumes:
+  reports:

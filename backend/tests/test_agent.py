@@ -145,3 +145,11 @@ async def test_model_failure_is_stored_as_error(make_client):
     sid = events[0][1]["session_id"]
     msgs = (await client.get(f"/sessions/{sid}/messages", headers=ALICE)).json()
     assert [m["status"] for m in msgs] == ["complete", "error"]
+
+
+def test_presentation_question_does_not_route_to_report_workflow():
+    from app.agent.workflows import keyword_route
+
+    assert keyword_route("为什么这个展示的不是表格") is None
+    assert keyword_route("请帮我生成表格报表") == "monitoring_report"
+    assert keyword_route("导出 Excel") == "monitoring_report"

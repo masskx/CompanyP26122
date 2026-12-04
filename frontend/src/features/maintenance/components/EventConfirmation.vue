@@ -18,7 +18,6 @@ const outcome = ref<ReviewOutcome | null>(
 )
 const comment = ref(props.event.review?.comment ?? '')
 const isEditing = ref(false)
-const submitting = ref(false)
 
 const isReviewed = computed(() => props.event.status === 'confirmed')
 const canSubmit = computed(
@@ -50,34 +49,23 @@ function cancelEditing() {
   isEditing.value = false
 }
 
-async function submitReview() {
-  if (!outcome.value || !canSubmit.value || submitting.value) {
+function submitReview() {
+  if (!outcome.value || !canSubmit.value) {
     return
   }
 
-  submitting.value = true
-  try {
-    if (isEditing.value) {
-      if (
-        await maintenance.updateReview(
-          props.event.id,
-          outcome.value,
-          comment.value,
-        )
-      ) {
-        isEditing.value = false
-      }
-      return
-    }
-
-    await maintenance.submitReview(
+  if (isEditing.value) {
+    if (maintenance.updateReview(
       props.event.id,
       outcome.value,
       comment.value,
-    )
-  } finally {
-    submitting.value = false
+    )) {
+      isEditing.value = false
+    }
+    return
   }
+
+  maintenance.submitReview(props.event.id, outcome.value, comment.value)
 }
 </script>
 
@@ -191,15 +179,13 @@ async function submitReview() {
           </button>
           <button
             type="button"
-            :disabled="!canSubmit || submitting"
+            :disabled="!canSubmit"
             @click="submitReview"
           >
             {{
-              submitting
-                ? '提交中…'
-                : isEditing
-                  ? '保存修改'
-                  : '确认'
+              isEditing
+                ? '保存修改'
+                : '确认'
             }}
           </button>
         </div>

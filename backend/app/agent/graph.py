@@ -22,7 +22,8 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from app.agent import workflows as wf
-from app.agent.prompts import NARRATE_PROMPTS, narrate_system, system_prompt
+from app.agent.prompts import (NARRATE_PROMPTS, final_answer_prompt, narrate_system,
+                               system_prompt)
 
 
 class AssistantState(MessagesState):
@@ -149,9 +150,14 @@ def build_graph(llm: BaseChatModel, tools: list[BaseTool], *, max_tool_rounds: i
         can_search = knowledge and ctx.retriever is not None
         rounds = tool_rounds_this_turn(state["messages"])
         _stage("generating" if rounds else "intent", "生成回答" if rounds else "分析问题")
-        model = llm if rounds >= max_tool_rounds else llm_with_tools
-        response = await model.ainvoke(
-            [SystemMessage(system_prompt(can_search)), *state["messages"]], config)
+        if rounds >= max_tool_rounds:
+            # No tools are bound from here on: a prompt that still asks for a search would
+            # make the model emit a tool-call block that the parser strips, leaving no text.
+            response = await llm.ainvoke(
+                [SystemMessage(final_answer_prompt()), *state["messages"]], config)
+        else:
+            response = await llm_with_tools.ainvoke(
+                [SystemMessage(system_prompt(can_search)), *state["messages"]], config)
         return {"messages": [response]}
 
     graph = StateGraph(AssistantState)

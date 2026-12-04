@@ -51,6 +51,16 @@
    "detector.check_high_voltage",
    "detector.onsite_inspection"
   ],
+  "detector.device_offline": [
+   "detector.check_high_voltage",
+   "detector.onsite_inspection",
+   "detector.fault_diagnosis"
+  ],
+  "detector.communication_lost": [
+   "detector.check_high_voltage",
+   "detector.fault_diagnosis",
+   "detector.onsite_inspection"
+  ],
   "detector.stuck_reading": [
    "detector.check_acquisition",
    "detector.check_high_voltage",

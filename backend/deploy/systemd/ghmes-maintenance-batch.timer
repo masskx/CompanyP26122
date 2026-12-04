@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the GHMES predictive maintenance batch at 00:15
+
+[Timer]
+OnCalendar=*-*-* 00:15:00
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=30
+Unit=ghmes-maintenance-batch.service
+
+[Install]
+WantedBy=timers.target

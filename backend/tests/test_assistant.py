@@ -67,6 +67,7 @@ async def test_report_workflow_and_download(make_client, store):
     events = await chat(client, "帮我导出 AS01 的数据", workflow="monitoring_report")
     result = next(d for k, d in events if k == "result")
     assert result["type"] == "report" and result["download_url"].startswith("/api/v1/reports/")
+    assert result["download_url"] in events[-1][1]["message"]["content"]
     path = result["download_url"].removeprefix("/api/v1")
     r = await client.get(path, headers=CLIENT_A)
     assert r.status_code == 200 and r.headers["content-type"].startswith(

@@ -28,6 +28,7 @@ from app.agent.reports import MemoryReportStore, PgReportStore, ReportStore
 from app.agent.tools import ALL_TOOLS, DATA_TOOLS
 from app.config import Settings
 from app.db.chat_store import ChatStore, MemoryChatStore, PgChatStore
+from app.db.maintenance_cache import MaintenanceCache, MemoryMaintenanceCache, PgMaintenanceCache
 from app.db.pool import PgPool
 from app.db.work_orders import MemoryWorkOrderStore, PgWorkOrderStore, WorkOrderStore
 from app.maintenance.actions import ActionCatalog
@@ -56,6 +57,7 @@ class Resources:
     reports: ReportStore
     chat_store: ChatStore
     chat: ChatService
+    maintenance_cache: MaintenanceCache | None = None
     retriever: Retriever | None = None
     knowledge: KnowledgeStore | None = None
     pool: PgPool | None = None
@@ -64,6 +66,8 @@ class Resources:
         await self.timeseries.close()
         await self.chat_store.close()
         await self.work_orders.close()
+        if self.maintenance_cache is not None:
+            await self.maintenance_cache.close()
         if self.pool is not None:
             await self.pool.close()
         if self.knowledge is not None:
@@ -74,16 +78,20 @@ def build_resources(s: Settings, *, timeseries: TimeSeriesStore | None = None,
                     chat_store: ChatStore | None = None, llm=None,
                     retriever: Retriever | None = None, stations: StationStore | None = None,
                     work_orders: WorkOrderStore | None = None,
-                    reports: ReportStore | None = None) -> Resources:
+                    reports: ReportStore | None = None,
+                    maintenance_cache: MaintenanceCache | None = None) -> Resources:
     if timeseries is None:
         timeseries = IoTDB(s) if s.timeseries_backend == "iotdb" else MemoryTimeSeries()
     dsn = s.opengauss_dsn.get_secret_value() if s.opengauss_dsn is not None else None
-    pool = PgPool(dsn) if dsn and (work_orders is None or reports is None) else None
+    pool = PgPool(dsn) if dsn and (work_orders is None or reports is None
+                                   or maintenance_cache is None) else None
     if dsn is None:
         logger.warning("OPENGAUSS_DSN not set: conversations and work orders kept in memory")
     stations = stations or StationStore.from_file(Path(s.stations_file))
     work_orders = work_orders or (PgWorkOrderStore(pool) if pool else MemoryWorkOrderStore())
     reports = reports or (PgReportStore(pool) if pool else MemoryReportStore())
+    maintenance_cache = maintenance_cache or (PgMaintenanceCache(pool) if pool
+                                              else MemoryMaintenanceCache())
     if chat_store is None:
         chat_store = PgChatStore(dsn) if dsn else MemoryChatStore()
     knowledge = None
@@ -118,7 +126,8 @@ def build_resources(s: Settings, *, timeseries: TimeSeriesStore | None = None,
                        max_input_chars=s.agent_max_input_chars,
                        max_tool_rounds=s.agent_max_tool_rounds)
     return Resources(s, timeseries, stations, station_data, maintenance, work_orders, reports,
-                     chat_store, chat, retriever, knowledge, pool)
+                     chat_store, chat, maintenance_cache=maintenance_cache,
+                     retriever=retriever, knowledge=knowledge, pool=pool)
 
 
 def get_resources(request: Request) -> Resources:

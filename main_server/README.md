@@ -28,7 +28,7 @@ Copy-Item config.example.json config.json
   "log_level": "info",
   "shutdown_timeout": "10s",
   "compute": {
-    "base_url": "http://172.16.103.196:8000",
+    "base_url": "http://172.30.15.194:8000",
     "chat_path": "/api/v1/chat",
     "assistant_path": "/api/v1",
     "timeout": "3m",
@@ -80,7 +80,7 @@ go run . -config D:\mes-config\main-server.json
   "log_level": "debug",
   "shutdown_timeout": "10s",
   "compute": {
-    "base_url": "http://172.16.103.196:8000",
+    "base_url": "http://172.30.15.194:8000",
     "chat_path": "/api/v1/chat",
     "assistant_path": "/api/v1",
     "timeout": "3m",

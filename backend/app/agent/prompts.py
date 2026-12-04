@@ -11,6 +11,7 @@ SYSTEM_PROMPT = """你是核电站固定监测站辐射监测与设备维护智�
 
 何时使用工具：
 - 回答会包含技术事实（数值、单位与换算、参数、限值、原理、规程制度、操作要求、文档内容）时，必须先调用 search_knowledge，即使你认为自己知道答案；用户要求“依据”“出处”“来源”时同样必须检索。
+- 每次回答中 search_knowledge 最多调用 2 次；两次都没有找到依据时，直接说明“未找到依据”，不要继续改写查询反复检索。
 - 问题涉及设备当前状态、剂量率读数、趋势时，调用站点数据工具；涉及某站设备是否异常、是否需要检修时，调用 run_maintenance_check，需要历史工单或审核结论时调用 get_work_orders。
 - 寒暄、澄清问题、关于本次对话本身的问题，或本次对话中已取得依据的追问，可直接回答。
 
@@ -25,11 +26,26 @@ SYSTEM_PROMPT = """你是核电站固定监测站辐射监测与设备维护智�
 
 NO_KNOWLEDGE_NOTE = "\n注意：知识库当前不可用。涉及专业知识的问题应说明暂时无法检索文档依据，不要凭记忆作答。"
 
+# Used when the agent has used up its tool rounds: tools are no longer bound, so asking it to
+# search again would only produce a stripped tool-call block and an empty answer.
+FINAL_ANSWER_PROMPT = """你是核电站固定监测站辐射监测与设备维护智能助手。
+
+本轮工具调用次数已经达到上限，**不能再调用任何工具**。请只根据上面已经获得的工具结果回答用户问题：
+- 能回答时：用简洁、专业的中文总结，并在相应句子后用 [编号] 标注工具结果中的来源。
+- 工具结果不足、没有检索到依据或数据缺失时：明确说明“未找到依据”或缺少哪些数据，不得编造事实、数值或引用。
+- 不要输出思考过程，也不要描述你准备调用哪个工具。
+
+当前时间（UTC）：{now}"""
+
 
 def system_prompt(knowledge_available: bool) -> str:
     return SYSTEM_PROMPT.format(
         knowledge_note="" if knowledge_available else NO_KNOWLEDGE_NOTE,
         now=datetime.now(UTC).strftime("%Y-%m-%d %H:%M"))
+
+
+def final_answer_prompt() -> str:
+    return FINAL_ANSWER_PROMPT.format(now=datetime.now(UTC).strftime("%Y-%m-%d %H:%M"))
 
 
 _NARRATE_COMMON = """你是核电站 MES 环境监测工作站的智能助手。下面会给出程序已经取得的数据事实（JSON，带 [编号]）。

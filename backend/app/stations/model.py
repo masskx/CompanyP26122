@@ -80,6 +80,10 @@ class Metric(StrEnum):
     WIND_SPEED = "wind_speed"            # local weather at the station (华能DCS), as reported
     WIND_DIRECTION = "wind_direction"
     WIND_PRESSURE = "wind_pressure"
+    LATITUDE = "latitude"                # station position (ghmes lat), as reported
+    LONGITUDE = "longitude"              # station position (ghmes lng), as reported
+    AEROSOL_STATUS = "aerosol_status"    # vendor code of the aerosol-iodine sampler
+    DUST_STATUS = "dust_status"          # vendor code of the fallout/rain collector
 
 
 METRICS_BY_TYPE: dict[EquipmentType, tuple[Metric, ...]] = {
@@ -90,15 +94,17 @@ METRICS_BY_TYPE: dict[EquipmentType, tuple[Metric, ...]] = {
     EquipmentType.ENVIRONMENT: (Metric.SHELTER_TEMP, Metric.SHELTER_HUMIDITY, Metric.DOOR,
                                 Metric.RAINFALL, Metric.STATION_STATUS, Metric.CARBON_SAMPLER,
                                 Metric.TRITIUM_SAMPLER, Metric.LINK_STATUS, Metric.WIND_SPEED,
-                                Metric.WIND_DIRECTION, Metric.WIND_PRESSURE),
+                                Metric.WIND_DIRECTION, Metric.WIND_PRESSURE, Metric.LATITUDE,
+                                Metric.LONGITUDE, Metric.AEROSOL_STATUS, Metric.DUST_STATUS),
 }
 STATUS_METRICS = (Metric.STATUS, Metric.STATION_STATUS)  # values are STATUS_CODES
 VENDOR_CODE_METRICS = (Metric.POWER_STATUS, Metric.CARBON_SAMPLER, Metric.TRITIUM_SAMPLER,
-                       Metric.LINK_STATUS)
+                       Metric.LINK_STATUS, Metric.AEROSOL_STATUS, Metric.DUST_STATUS)
 METRIC_TYPE = {m: t for t, ms in METRICS_BY_TYPE.items() for m in ms}
 UNITS = {Metric.DOSE_RATE: "µGy/h", Metric.DOSE_RATE_AVG: "µGy/h", Metric.DOSE_RATE_STD: "µGy/h",
          Metric.BATTERY_VOLTAGE: "V", Metric.BATTERY_LEVEL: "%", Metric.RUNTIME_HOURS: "h",
-         Metric.SHELTER_TEMP: "°C", Metric.SHELTER_HUMIDITY: "%RH", Metric.RAINFALL: "mm"}
+         Metric.SHELTER_TEMP: "°C", Metric.SHELTER_HUMIDITY: "%RH", Metric.RAINFALL: "mm",
+         Metric.LATITUDE: "°", Metric.LONGITUDE: "°"}
 METRIC_LABELS = {Metric.DOSE_RATE: "γ瞬时值", Metric.DOSE_RATE_AVG: "γ平均值",
                  Metric.DOSE_RATE_STD: "γ标准差", Metric.STATUS: "设备状态",
                  Metric.COMM: "通信状态", Metric.BATTERY_VOLTAGE: "电池电压",
@@ -109,7 +115,9 @@ METRIC_LABELS = {Metric.DOSE_RATE: "γ瞬时值", Metric.DOSE_RATE_AVG: "γ平�
                  Metric.STATION_STATUS: "总状态", Metric.CARBON_SAMPLER: "碳取样状态",
                  Metric.TRITIUM_SAMPLER: "氚取样状态", Metric.LINK_STATUS: "通讯状态",
                  Metric.WIND_SPEED: "风速", Metric.WIND_DIRECTION: "风向",
-                 Metric.WIND_PRESSURE: "风压"}
+                 Metric.WIND_PRESSURE: "风压", Metric.LATITUDE: "纬度",
+                 Metric.LONGITUDE: "经度", Metric.AEROSOL_STATUS: "气溶胶碘取样状态",
+                 Metric.DUST_STATUS: "大气沉降灰与雨水收集器状态"}
 
 
 class StationDevice(BaseModel):

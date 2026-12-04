@@ -84,14 +84,17 @@ def test_build_knowledge_dry_run():
 
 def test_analyze_script_without_databases(tmp_path):
     """Memory mode without data: the analysis says so instead of guessing."""
+    import os
+
     env = tmp_path / "env"
     env.write_text("TIMESERIES_BACKEND=memory\n")
+    child_env = {**os.environ, "TIMESERIES_BACKEND": "memory"}  # langchain may load .env
     r = subprocess.run([sys.executable, "scripts/analyze.py", "--env-file", str(env),
                         "--site", "AS02"], capture_output=True, text=True, timeout=120,
-                       cwd=BASE_DIR)
+                       cwd=BASE_DIR, env=child_env)
     assert r.returncode == 0, r.stderr
     assert "insufficient_data" in r.stdout and "无可用剂量率数据" in r.stdout
     r = subprocess.run([sys.executable, "scripts/analyze.py", "--env-file", str(env),
                         "--site", "XX99"], capture_output=True, text=True, timeout=120,
-                       cwd=BASE_DIR)
+                       cwd=BASE_DIR, env=child_env)
     assert r.returncode == 1 and "site_not_found" in r.stdout

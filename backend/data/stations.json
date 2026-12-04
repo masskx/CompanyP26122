@@ -9,7 +9,22 @@
    "comm_id": "COM-AS01",
    "signal_code": "sig-001",
    "feed": {
-    "station1": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "carbon_status", "tritium_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+    "station1": [
+     "total_status",
+     "gamma_instant",
+     "gamma_avg",
+     "gamma_std",
+     "gamma_status",
+     "power_status",
+     "carbon_status",
+     "tritium_status",
+     "cabin_door",
+     "cabin_temp",
+     "cabin_humidity",
+     "battery_voltage",
+     "lat",
+     "lng"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -76,7 +91,20 @@
    "comm_id": "COM-AS02",
    "signal_code": "sig-002",
    "feed": {
-    "station2": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+    "station2": [
+     "total_status",
+     "gamma_instant",
+     "gamma_avg",
+     "gamma_std",
+     "gamma_status",
+     "power_status",
+     "cabin_door",
+     "cabin_temp",
+     "cabin_humidity",
+     "battery_voltage",
+     "lat",
+     "lng"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -135,7 +163,24 @@
    "comm_id": "COM-AS03",
    "signal_code": "sig-003",
    "feed": {
-    "station3": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "carbon_status", "tritium_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+    "station3": [
+     "total_status",
+     "gamma_instant",
+     "gamma_avg",
+     "gamma_std",
+     "gamma_status",
+     "power_status",
+     "carbon_status",
+     "tritium_status",
+     "cabin_door",
+     "cabin_temp",
+     "cabin_humidity",
+     "battery_voltage",
+     "lat",
+     "lng",
+     "aerosol_status",
+     "dust_status"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -201,7 +246,20 @@
    "comm_id": "COM-BS01",
    "signal_code": "sig-004",
    "feed": {
-    "station4": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+    "station4": [
+     "total_status",
+     "gamma_instant",
+     "gamma_avg",
+     "gamma_std",
+     "gamma_status",
+     "power_status",
+     "cabin_door",
+     "cabin_temp",
+     "cabin_humidity",
+     "battery_voltage",
+     "lat",
+     "lng"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -254,7 +312,24 @@
    "comm_id": "COM-BS02",
    "signal_code": "sig-005",
    "feed": {
-    "station5": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "carbon_status", "tritium_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+    "station5": [
+     "total_status",
+     "gamma_instant",
+     "gamma_avg",
+     "gamma_std",
+     "gamma_status",
+     "power_status",
+     "carbon_status",
+     "tritium_status",
+     "cabin_door",
+     "cabin_temp",
+     "cabin_humidity",
+     "battery_voltage",
+     "lat",
+     "lng",
+     "aerosol_status",
+     "dust_status"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -313,7 +388,20 @@
    "comm_id": "COM-BS03",
    "signal_code": "sig-006",
    "feed": {
-    "station6": ["total_status", "gamma_instant", "gamma_avg", "gamma_std", "gamma_status", "power_status", "cabin_door", "cabin_temp", "cabin_humidity", "battery_voltage"]
+    "station6": [
+     "total_status",
+     "gamma_instant",
+     "gamma_avg",
+     "gamma_std",
+     "gamma_status",
+     "power_status",
+     "cabin_door",
+     "cabin_temp",
+     "cabin_humidity",
+     "battery_voltage",
+     "lat",
+     "lng"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -379,8 +467,17 @@
    "comm_id": "COM-AS11",
    "signal_code": "sig-007",
    "feed": {
-    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
-    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+    "gwd": [
+     "gamma_avg",
+     "conn_way",
+     "gamma_status"
+    ],
+    "hnDCS": [
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -425,8 +522,17 @@
    "comm_id": "COM-AS12",
    "signal_code": "sig-008",
    "feed": {
-    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
-    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+    "gwd": [
+     "gamma_avg",
+     "conn_way",
+     "gamma_status"
+    ],
+    "hnDCS": [
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -472,8 +578,16 @@
    "comm_id": "COM-AS13",
    "signal_code": "sig-009",
    "feed": {
-    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
-    "hnDCS": ["wind_speed", "wind_direction", "wind_pressure"]
+    "gwd": [
+     "gamma_avg",
+     "conn_way",
+     "gamma_status"
+    ],
+    "hnDCS": [
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -510,8 +624,17 @@
    "comm_id": "COM-BS11",
    "signal_code": "sig-010",
    "feed": {
-    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
-    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+    "gwd": [
+     "gamma_avg",
+     "conn_way",
+     "gamma_status"
+    ],
+    "hnDCS": [
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -557,8 +680,17 @@
    "comm_id": "COM-BS12",
    "signal_code": "sig-011",
    "feed": {
-    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
-    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+    "gwd": [
+     "gamma_avg",
+     "conn_way",
+     "gamma_status"
+    ],
+    "hnDCS": [
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -597,8 +729,17 @@
    "comm_id": "COM-BS13",
    "signal_code": "sig-012",
    "feed": {
-    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
-    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+    "gwd": [
+     "gamma_avg",
+     "conn_way",
+     "gamma_status"
+    ],
+    "hnDCS": [
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -643,8 +784,17 @@
    "comm_id": "COM-BS14",
    "signal_code": "sig-013",
    "feed": {
-    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
-    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+    "gwd": [
+     "gamma_avg",
+     "conn_way",
+     "gamma_status"
+    ],
+    "hnDCS": [
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -689,8 +839,17 @@
    "comm_id": "COM-BS15",
    "signal_code": "sig-014",
    "feed": {
-    "gwd": ["gamma_avg", "conn_way", "gamma_status"],
-    "hnDCS": ["precipitation", "wind_speed", "wind_direction", "wind_pressure"]
+    "gwd": [
+     "gamma_avg",
+     "conn_way",
+     "gamma_status"
+    ],
+    "hnDCS": [
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -733,7 +892,14 @@
    "station_type": "华能新增子站",
    "signal_code": "sig-023",
    "feed": {
-    "hnDCS": ["gamma_avg", "precipitation", "wind_speed", "wind_direction", "wind_pressure", "gamma_status"]
+    "hnDCS": [
+     "gamma_avg",
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure",
+     "gamma_status"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -770,7 +936,14 @@
    "station_type": "华能新增子站",
    "signal_code": "sig-024",
    "feed": {
-    "hnDCS": ["gamma_avg", "precipitation", "wind_speed", "wind_direction", "wind_pressure", "gamma_status"]
+    "hnDCS": [
+     "gamma_avg",
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure",
+     "gamma_status"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -807,7 +980,14 @@
    "station_type": "华能新增子站",
    "signal_code": "sig-025",
    "feed": {
-    "hnDCS": ["gamma_avg", "precipitation", "wind_speed", "wind_direction", "wind_pressure", "gamma_status"]
+    "hnDCS": [
+     "gamma_avg",
+     "precipitation",
+     "wind_speed",
+     "wind_direction",
+     "wind_pressure",
+     "gamma_status"
+    ]
    },
    "sampling_interval_s": 60,
    "calibration_factor": 1.0,
@@ -852,17 +1032,61 @@
    "signal_code": "sig-016",
    "feed_device": "car1",
    "channels": [
-    {"field": "gamma_dose_rate", "label": "伽马剂量率", "unit": "μSv/h"},
-    {"field": "temp", "label": "温度", "unit": "℃"},
-    {"field": "humidity", "label": "湿度", "unit": "%"},
-    {"field": "wind_speed", "label": "风速", "unit": "m/s"},
-    {"field": "wind_dir", "label": "风向", "unit": "度"},
-    {"field": "air_pressure", "label": "大气压", "unit": "kPa"},
-    {"field": "lat_wgs84", "label": "WGS84纬度", "unit": null},
-    {"field": "lng_wgs84", "label": "WGS84经度", "unit": null},
-    {"field": "lat_mars", "label": "火星坐标纬度", "unit": null},
-    {"field": "lng_mars", "label": "火星坐标经度", "unit": null},
-    {"field": "altitude", "label": "海拔", "unit": "米"}
+    {
+     "field": "gamma_dose_rate",
+     "label": "伽马剂量率",
+     "unit": "μSv/h"
+    },
+    {
+     "field": "temp",
+     "label": "温度",
+     "unit": "℃"
+    },
+    {
+     "field": "humidity",
+     "label": "湿度",
+     "unit": "%"
+    },
+    {
+     "field": "wind_speed",
+     "label": "风速",
+     "unit": "m/s"
+    },
+    {
+     "field": "wind_dir",
+     "label": "风向",
+     "unit": "度"
+    },
+    {
+     "field": "air_pressure",
+     "label": "大气压",
+     "unit": "kPa"
+    },
+    {
+     "field": "lat_wgs84",
+     "label": "WGS84纬度",
+     "unit": null
+    },
+    {
+     "field": "lng_wgs84",
+     "label": "WGS84经度",
+     "unit": null
+    },
+    {
+     "field": "lat_mars",
+     "label": "火星坐标纬度",
+     "unit": null
+    },
+    {
+     "field": "lng_mars",
+     "label": "火星坐标经度",
+     "unit": null
+    },
+    {
+     "field": "altitude",
+     "label": "海拔",
+     "unit": "米"
+    }
    ]
   },
   {
@@ -895,34 +1119,146 @@
    "signal_code": "sig-017",
    "feed_device": "weather1",
    "channels": [
-    {"field": "wind_dir_10", "label": "10米风向", "unit": null},
-    {"field": "wind_speed_10", "label": "10米风速", "unit": null},
-    {"field": "wind_dir_30", "label": "30米风向", "unit": null},
-    {"field": "wind_speed_30", "label": "30米风速", "unit": null},
-    {"field": "wind_dir_60", "label": "60米风向", "unit": null},
-    {"field": "wind_speed_60", "label": "60米风速", "unit": null},
-    {"field": "wind_dir_80", "label": "80米风向", "unit": null},
-    {"field": "wind_speed_80", "label": "80米风速", "unit": null},
-    {"field": "wind_dir_100", "label": "100米风向", "unit": null},
-    {"field": "wind_speed_100", "label": "100米风速", "unit": null},
-    {"field": "temp_10", "label": "10米温度", "unit": null},
-    {"field": "temp_30", "label": "30米温度", "unit": null},
-    {"field": "temp_60", "label": "60米温度", "unit": null},
-    {"field": "temp_80", "label": "80米温度", "unit": null},
-    {"field": "temp_100", "label": "100米温度", "unit": null},
-    {"field": "humidity_100", "label": "100米湿度", "unit": null},
-    {"field": "ground_wind_dir", "label": "地面风向", "unit": null},
-    {"field": "ground_wind_speed", "label": "地面风速", "unit": null},
-    {"field": "ground_humidity", "label": "地面湿度", "unit": null},
-    {"field": "ground_temp", "label": "地面温度", "unit": null},
-    {"field": "air_pressure", "label": "气压", "unit": null},
-    {"field": "rainfall", "label": "降雨量", "unit": null},
-    {"field": "total_radiation", "label": "总辐射", "unit": null},
-    {"field": "net_radiation", "label": "净辐射", "unit": null},
-    {"field": "evaporation", "label": "蒸发量", "unit": null},
-    {"field": "wind_speed_10_max", "label": "10米最大风速", "unit": null},
-    {"field": "wind_dir_80_min", "label": "80米最小风向", "unit": null},
-    {"field": "wind_speed_10_pole_max", "label": "10米风杆最大风速", "unit": null}
+    {
+     "field": "wind_dir_10",
+     "label": "10米风向",
+     "unit": null
+    },
+    {
+     "field": "wind_speed_10",
+     "label": "10米风速",
+     "unit": null
+    },
+    {
+     "field": "wind_dir_30",
+     "label": "30米风向",
+     "unit": null
+    },
+    {
+     "field": "wind_speed_30",
+     "label": "30米风速",
+     "unit": null
+    },
+    {
+     "field": "wind_dir_60",
+     "label": "60米风向",
+     "unit": null
+    },
+    {
+     "field": "wind_speed_60",
+     "label": "60米风速",
+     "unit": null
+    },
+    {
+     "field": "wind_dir_80",
+     "label": "80米风向",
+     "unit": null
+    },
+    {
+     "field": "wind_speed_80",
+     "label": "80米风速",
+     "unit": null
+    },
+    {
+     "field": "wind_dir_100",
+     "label": "100米风向",
+     "unit": null
+    },
+    {
+     "field": "wind_speed_100",
+     "label": "100米风速",
+     "unit": null
+    },
+    {
+     "field": "temp_10",
+     "label": "10米温度",
+     "unit": null
+    },
+    {
+     "field": "temp_30",
+     "label": "30米温度",
+     "unit": null
+    },
+    {
+     "field": "temp_60",
+     "label": "60米温度",
+     "unit": null
+    },
+    {
+     "field": "temp_80",
+     "label": "80米温度",
+     "unit": null
+    },
+    {
+     "field": "temp_100",
+     "label": "100米温度",
+     "unit": null
+    },
+    {
+     "field": "humidity_100",
+     "label": "100米湿度",
+     "unit": null
+    },
+    {
+     "field": "ground_wind_dir",
+     "label": "地面风向",
+     "unit": null
+    },
+    {
+     "field": "ground_wind_speed",
+     "label": "地面风速",
+     "unit": null
+    },
+    {
+     "field": "ground_humidity",
+     "label": "地面湿度",
+     "unit": null
+    },
+    {
+     "field": "ground_temp",
+     "label": "地面温度",
+     "unit": null
+    },
+    {
+     "field": "air_pressure",
+     "label": "气压",
+     "unit": null
+    },
+    {
+     "field": "rainfall",
+     "label": "降雨量",
+     "unit": null
+    },
+    {
+     "field": "total_radiation",
+     "label": "总辐射",
+     "unit": null
+    },
+    {
+     "field": "net_radiation",
+     "label": "净辐射",
+     "unit": null
+    },
+    {
+     "field": "evaporation",
+     "label": "蒸发量",
+     "unit": null
+    },
+    {
+     "field": "wind_speed_10_max",
+     "label": "10米最大风速",
+     "unit": null
+    },
+    {
+     "field": "wind_dir_80_min",
+     "label": "80米最小风向",
+     "unit": null
+    },
+    {
+     "field": "wind_speed_10_pole_max",
+     "label": "10米风杆最大风速",
+     "unit": null
+    }
    ]
   },
   {
@@ -933,8 +1269,16 @@
    "signal_code": "sig-018",
    "feed_device": "fyc1",
    "channels": [
-    {"field": "power_status", "label": "市电状态", "unit": null},
-    {"field": "fault_status", "label": "故障状态", "unit": null}
+    {
+     "field": "power_status",
+     "label": "市电状态",
+     "unit": null
+    },
+    {
+     "field": "fault_status",
+     "label": "故障状态",
+     "unit": null
+    }
    ]
   },
   {
@@ -945,8 +1289,16 @@
    "signal_code": "sig-019",
    "feed_device": "fyc2",
    "channels": [
-    {"field": "power_status", "label": "市电状态", "unit": null},
-    {"field": "fault_status", "label": "故障状态", "unit": null}
+    {
+     "field": "power_status",
+     "label": "市电状态",
+     "unit": null
+    },
+    {
+     "field": "fault_status",
+     "label": "故障状态",
+     "unit": null
+    }
    ]
   },
   {
@@ -957,8 +1309,16 @@
    "signal_code": "sig-020",
    "feed_device": "fyc2",
    "channels": [
-    {"field": "power_status", "label": "市电状态", "unit": null},
-    {"field": "fault_status", "label": "故障状态", "unit": null}
+    {
+     "field": "power_status",
+     "label": "市电状态",
+     "unit": null
+    },
+    {
+     "field": "fault_status",
+     "label": "故障状态",
+     "unit": null
+    }
    ]
   },
   {
@@ -969,8 +1329,16 @@
    "signal_code": "sig-021",
    "feed_device": "fyc2",
    "channels": [
-    {"field": "power_status", "label": "市电状态", "unit": null},
-    {"field": "fault_status", "label": "故障状态", "unit": null}
+    {
+     "field": "power_status",
+     "label": "市电状态",
+     "unit": null
+    },
+    {
+     "field": "fault_status",
+     "label": "故障状态",
+     "unit": null
+    }
    ]
   },
   {
@@ -981,8 +1349,16 @@
    "signal_code": "sig-022",
    "feed_device": "fyc2",
    "channels": [
-    {"field": "power_status", "label": "市电状态", "unit": null},
-    {"field": "fault_status", "label": "故障状态", "unit": null}
+    {
+     "field": "power_status",
+     "label": "市电状态",
+     "unit": null
+    },
+    {
+     "field": "fault_status",
+     "label": "故障状态",
+     "unit": null
+    }
    ]
   }
  ]

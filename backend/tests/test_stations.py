@@ -46,7 +46,7 @@ def test_equipment_and_series():
         s.node_for(Metric.DOSE_RATE)
     series = s.series()
     assert ("S1", "S1-DET-02", "dose_rate_std") in series and ("S1", "S1-ENV-01", "door") \
-        in series and len(series) == 2 * 5 + 6 + 11
+        in series and len(series) == 2 * 5 + 6 + 15
     no_battery = Station.model_validate({**BASE, "has_backup_power": False})
     assert no_battery.equipment_ids() == ["S1-ENV-01"]
     assert no_battery.equipment_type("S1-BAT-01") is None

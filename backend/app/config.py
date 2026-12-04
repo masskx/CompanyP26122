@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     ingest_topic_prefix: str = "maintenance/v1"
     ingest_batch_size: int = 500
     ingest_flush_seconds: float = 1.0
+    # The device samples every N seconds; MQTT may repeat the same snapshot every few seconds.
+    # Store at most one measurement per series per bucket. 0 disables downsampling.
+    ingest_sample_interval_seconds: int = Field(default=60, ge=0)
     ingest_reject_unknown_devices: bool = True
     # Generate simulated data inside the API process (database-free demos).
     demo_simulation: bool = False
@@ -150,6 +153,10 @@ class Settings(BaseSettings):
     analysis_runtime_drop_watch_pct: float = Field(default=15, gt=0)
     analysis_runtime_drop_inspect_pct: float = Field(default=25, gt=0)
     analysis_history_lookback_days: int = Field(default=90, ge=0)
+    # Precomputed daily batches: adjacent abnormal intervals closer than this become one event.
+    event_merge_gap_seconds: int = Field(default=600, ge=0)
+    maintenance_batch_retention_days: int = Field(default=30, ge=1)
+    maintenance_batch_max_events: int = Field(default=1000, ge=1)
 
     # ---- Assistant workflows and reports -----------------------------------------------
     # Messages without an explicit workflow or keyword are classified by the model

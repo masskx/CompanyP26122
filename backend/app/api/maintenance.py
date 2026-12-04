@@ -9,7 +9,9 @@ GET  /internal/v1/maintenance/work-orders[/{id}]    read the copy (debugging, as
 """
 
 from datetime import UTC, datetime
+from datetime import date as date_type
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -17,9 +19,59 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from app.db.work_orders import Review, WorkOrder
 from app.deps import Resources, get_resources
+from app.maintenance.batch import BatchService, previous_day_window
+from app.maintenance.battery import BatteryAnalyst
 from app.maintenance.schemas import AnalysisError, AnalysisRequest, AnalysisResult
 
 router = APIRouter(prefix="/maintenance", tags=["maintenance"])
+
+
+class BatchRequest(BaseModel):
+    """Trigger a precomputed daily batch. With no window, the previous natural day in
+    ANALYSIS_TIMEZONE is used."""
+    window_start: datetime | None = None
+    window_end: datetime | None = None
+    date: date_type | None = None
+    data_cutoff: datetime | None = None
+    mqtt_watermark: str | None = Field(default=None, max_length=64)
+    site_id: str | None = Field(default=None, max_length=64)
+    force: bool = False  # recompute an already-ready batch (e.g. after late data)
+
+
+@router.post("/batches")
+async def run_batch(body: BatchRequest, r: Resources = Depends(get_resources)):
+    """Compute and cache one batch synchronously. `batch_id` is idempotent; callers may
+    instead run scripts/analyze_batch.py from a systemd timer."""
+    if bool(body.window_start) != bool(body.window_end):
+        raise HTTPException(422, "window_start and window_end must be provided together")
+    for value in (body.window_start, body.window_end, body.data_cutoff):
+        if value is not None and value.tzinfo is None:
+            raise HTTPException(422, "window times must include a time zone")
+    if body.window_start is not None and body.window_end is not None:
+        if body.window_start >= body.window_end:
+            raise HTTPException(422, "window_start must be before window_end")
+        start, end = body.window_start, body.window_end
+    else:
+        tz = ZoneInfo(r.settings.analysis_timezone)
+        start, end = previous_day_window(tz, body.date)
+    watermark = body.mqtt_watermark
+    if watermark is None:
+        current = await r.station_data.watermark()
+        watermark = str(current) if current is not None else None
+    if r.maintenance_cache is None:
+        raise HTTPException(503, "maintenance cache is not configured")
+    llm = getattr(r.maintenance.narrator, "llm", None)
+    service = BatchService(r.settings, r.stations, r.timeseries, r.maintenance_cache,
+                           r.maintenance.catalog,
+                           battery_analyst=BatteryAnalyst(llm) if llm is not None else None,
+                           narrator=r.maintenance.narrator)
+    batch = await service.run_window(
+        start, end, data_cutoff=body.data_cutoff, mqtt_watermark=watermark,
+        versions=r.maintenance.versions.model_dump(mode="json"), site_id=body.site_id,
+        force=body.force)
+    if batch.status == "failed":
+        return JSONResponse(status_code=503, content=batch.model_dump(mode="json"))
+    return batch
 
 
 @router.post("/analyses", response_model=AnalysisResult)

@@ -73,7 +73,8 @@ def main() -> None:
             sys.exit(f"IoTDB not reachable: {exc}")
     pipeline = Pipeline(source, build_parser(s), StdoutWriter() if args.dry_run else db,
                         known_devices=known, batch_size=s.ingest_batch_size,
-                        flush_seconds=s.ingest_flush_seconds, watermark=stored)
+                        flush_seconds=s.ingest_flush_seconds, watermark=stored,
+                        sample_interval_seconds=s.ingest_sample_interval_seconds)
 
     async def go() -> None:
         try:

@@ -96,6 +96,7 @@ class ChatService:
         config = {"configurable": {"ctx": ctx, "workflow": workflow},
                   "recursion_limit": self._recursion}
         streamed, final, tool_calls, error = [], None, [], None
+        results: list[dict] = []
         usage = {"input_tokens": 0, "output_tokens": 0}
         t0 = time.perf_counter()
         seq = 0
@@ -112,6 +113,8 @@ class ChatService:
                     inputs, config, stream_mode=["messages", "updates", "custom"]):
                 if mode == "custom":
                     name = chunk.pop("event", "stage")
+                    if name == "result":
+                        results.append(chunk)
                     yield event(name, chunk)
                 elif mode == "messages":
                     msg, meta = chunk
@@ -141,6 +144,13 @@ class ChatService:
                 await self.store.set_workflow(user_id, session.session_id, ctx.workflow)
         text = _THINK.sub("", final.content if final and isinstance(final.content, str)
                           else "".join(streamed)).strip()
+        report = next((r for r in results if r.get("type") == "report"
+                       and r.get("download_url")), None)
+        if report:
+            link = f"[下载 {report.get('file_name') or '报表'}]({report['download_url']})"
+            if report["download_url"] not in text:
+                text = f"{text}\n\n{link}".strip()
+                yield event("delta", {"text": f"\n\n{link}"})
         refs = {int(r) for r in _REF.findall(text)}
         citations = [c for c in ctx.sources if c.ref in refs]
         status = "error" if error or not text else "complete"

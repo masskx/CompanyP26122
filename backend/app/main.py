@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import chat, maintenance, stations, system
+from app.api import chat, maintenance, maintenance_read, stations, system
 from app.config import Settings, get_settings
 from app.deps import Resources, build_resources, check_api_key
 
@@ -48,6 +48,8 @@ def create_app(settings: Settings | None = None, resources: Resources | None = N
     app.include_router(system.router, prefix="/api/v1", dependencies=deps)
     app.include_router(stations.router, prefix="/api/v1", dependencies=deps)
     app.include_router(maintenance.router, prefix="/internal/v1", dependencies=deps)
+    app.include_router(maintenance_read.router, prefix="/api/v1", dependencies=deps)
+    app.include_router(maintenance_read.router, prefix="/internal/v1", dependencies=deps)
     app.include_router(chat.router, prefix="/api/v1", dependencies=deps)
     app.include_router(chat.router, prefix="/internal/v1/assistant", dependencies=deps,
                        include_in_schema=False)

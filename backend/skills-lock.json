@@ -1,0 +1,61 @@
+{
+  "skills": {
+    "apifox-branch": {
+      "computedHash": "f9ac2e7ec7fbe71c4cd025cd55af04c73552753023a0341b1c0ea06cf3af8d82",
+      "source": "apifox.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://apifox.com",
+      "wellKnownDigest": "sha256:bc7c1ba5673a37459c7eea4e678448b5036267a02a0c620262a993273ad48ccc"
+    },
+    "apifox-cli": {
+      "computedHash": "522dc9cfaaddb542b11a23dcb555441ffefd942e83d067603a25a2879382fec3",
+      "source": "apifox.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://apifox.com",
+      "wellKnownDigest": "sha256:a3518a5ea5dc111285babd17623615b3b18bb5fc73bc91ff369d35424114e56b"
+    },
+    "apifox-cli-checkup": {
+      "computedHash": "5a14350855525a99022d5fac8107cc0da067d3077cc28f834d11076aedeec2ce",
+      "source": "apifox.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://apifox.com",
+      "wellKnownDigest": "sha256:0bad50d3ee9d520d0480cb11c83c90a94854506b82b68efcf3caa9226cfa4ebf"
+    },
+    "apifox-import-export": {
+      "computedHash": "6e743c78c1af97ff198abda4c51c055a009b0bfe4db01708853923487e3942bc",
+      "source": "apifox.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://apifox.com",
+      "wellKnownDigest": "sha256:6312615ede2a444c7036a190579622fec956ab9e37f141ff005b27f5cc3c27f0"
+    },
+    "apifox-test-automation": {
+      "computedHash": "eab67798192fb971870da4b434ea9679f05ce1d7beb5de53f90451c54c5edd78",
+      "source": "apifox.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://apifox.com",
+      "wellKnownDigest": "sha256:d18bf7a0f531876f0dfb884872fe00be98238d8165bb1c4bc8e8d4f935cddadc"
+    },
+    "apifox-test-case": {
+      "computedHash": "4317c78b9082197c15828dec5353c95342a5cc9e70053691cd3e854e7ea6ac22",
+      "source": "apifox.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://apifox.com",
+      "wellKnownDigest": "sha256:72e298c397d6128186e35f47f9c7d00056a107becfa696571b40c428642c909d"
+    },
+    "apifox-test-scenario": {
+      "computedHash": "5dd2db45f8a9a798f2fada17a84176b066ba4900ee12ba3cde177597552de7eb",
+      "source": "apifox.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://apifox.com",
+      "wellKnownDigest": "sha256:d61bbdafe6d819af8100f5b114fbc401c22c3fb235182db1a005c4b97a3ed259"
+    },
+    "apifox-workflow-api-lifecycle": {
+      "computedHash": "a1721343313c250bf648d88be6712364d299713048298e01328f2bf669ecfa71",
+      "source": "apifox.com",
+      "sourceType": "well-known",
+      "sourceUrl": "https://apifox.com",
+      "wellKnownDigest": "sha256:8945ac63673ec0e5ea04621d513db2e2ff3b3c75368bc57ddcc3989d682503ac"
+    }
+  },
+  "version": 2
+}
