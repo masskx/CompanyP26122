@@ -1,29 +1,91 @@
 <script setup lang="ts">
 import {
+  computed,
   nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
   watch,
 } from 'vue'
+import MessageCopyButton from './MessageCopyButton.vue'
+import {
+  assistantWorkDuration,
+  formatWorkDuration,
+} from '../duration'
 import { renderMarkdown } from '../markdown'
 import { ASSISTANT_PROMPTS } from '../prompts'
+import {
+  activeQuestionAt,
+  distanceFromBottom,
+  FOLLOW_LATEST_THRESHOLD,
+  isNearBottom,
+  SCROLL_TO_LATEST_BUTTON_THRESHOLD,
+} from '../scroll'
 import { useAssistantStore } from '../stores/assistant'
-import type { AssistantCitation, AssistantSession } from '../types'
+import type {
+  AssistantCitation,
+  AssistantMessage,
+  AssistantSession,
+} from '../types'
 
 const assistant = useAssistantStore()
 const composer = ref<HTMLTextAreaElement | null>(null)
+const mainPanel = ref<HTMLElement | null>(null)
 const messageList = ref<HTMLElement | null>(null)
+const questionRail = ref<HTMLElement | null>(null)
 const panel = ref<HTMLElement | null>(null)
 const historyPanel = ref<HTMLElement | null>(null)
 const deleteDialog = ref<HTMLElement | null>(null)
-const historyDrawerOpen = ref(false)
+const sidebarCollapsed = ref(false)
 const editingSessionId = ref<string | null>(null)
 const renameDraft = ref('')
 const renameSaving = ref(false)
 const deleteCandidate = ref<AssistantSession | null>(null)
 const deleteSaving = ref(false)
+const followsLatest = ref(true)
+const distanceFromLatest = ref(0)
+const activeUserQuestionId = ref<string | null>(null)
+const sessionTooltip = ref<{
+  left: number
+  placement: 'above' | 'below'
+  title: string
+  top: number
+} | null>(null)
+const COMPOSER_MAX_HEIGHT = 132
+const TOOLTIP_DELAY = 300
+const messageTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  hour12: false,
+  minute: '2-digit',
+  timeZone: 'Asia/Taipei',
+})
+const fullMessageTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  day: 'numeric',
+  hour: '2-digit',
+  hour12: false,
+  minute: '2-digit',
+  month: 'long',
+  second: '2-digit',
+  timeZone: 'Asia/Taipei',
+  timeZoneName: 'shortOffset',
+  weekday: 'long',
+  year: 'numeric',
+})
 let previousBodyOverflow = ''
+let scrollFrame: number | undefined
+let tooltipTimer: number | undefined
+
+const sidebarToggleLabel = computed(() =>
+  sidebarCollapsed.value ? '展开会话侧栏' : '收起会话侧栏',
+)
+const userQuestions = computed(() =>
+  assistant.messages
+    .filter((message) => message.role === 'user' && message.content.trim())
+    .map((message) => ({
+      content: message.content,
+      id: message.id,
+    })),
+)
 
 const focusableSelector = [
   'button:not([disabled])',
@@ -40,21 +102,286 @@ function formatCitationMeta(citation: AssistantCitation): string {
     .join(' · ')
 }
 
-function scrollToLatest(smooth = true) {
+function formatMessageTime(value: string): string {
+  const timestamp = new Date(value)
+  return Number.isNaN(timestamp.getTime())
+    ? ''
+    : messageTimeFormatter.format(timestamp)
+}
+
+function formatFullMessageTime(value: string): string {
+  const timestamp = new Date(value)
+  return Number.isNaN(timestamp.getTime())
+    ? ''
+    : fullMessageTimeFormatter.format(timestamp)
+}
+
+function canCopyAssistantMessage(message: AssistantMessage): boolean {
+  return (
+    message.status !== 'processing' &&
+    message.content.trim().length > 0
+  )
+}
+
+function assistantWorkDurationLabel(message: AssistantMessage): string | null {
+  return formatWorkDuration(
+    assistantWorkDuration(assistant.messages, message),
+  )
+}
+
+function updateScrollState() {
+  const list = messageList.value
+  if (!list) {
+    return
+  }
+  const metrics = {
+    clientHeight: list.clientHeight,
+    scrollHeight: list.scrollHeight,
+    scrollTop: list.scrollTop,
+  }
+  distanceFromLatest.value = distanceFromBottom(metrics)
+  followsLatest.value = isNearBottom(metrics, FOLLOW_LATEST_THRESHOLD)
+}
+
+function updateContentColumnMetrics() {
+  const list = messageList.value
+  const main = mainPanel.value
+  if (!list || !main) {
+    return
+  }
+  const scrollbarWidth = Math.max(0, list.offsetWidth - list.clientWidth)
+  main.style.setProperty(
+    '--assistant-scrollbar-width',
+    `${scrollbarWidth}px`,
+  )
+}
+
+function findUserMessageElement(messageId: string): HTMLElement | null {
+  return (
+    Array.from(
+      messageList.value?.querySelectorAll<HTMLElement>(
+        '.assistant-user-message',
+      ) ?? [],
+    ).find((element) => element.dataset.messageId === messageId) ?? null
+  )
+}
+
+function ensureActiveQuestionVisible(messageId: string) {
+  const rail = questionRail.value
+  if (!rail) {
+    return
+  }
+  const button = Array.from(
+    rail.querySelectorAll<HTMLElement>('[data-question-id]'),
+  ).find((element) => element.dataset.questionId === messageId)
+  if (!button) {
+    return
+  }
+
+  const top = button.offsetTop
+  const bottom = top + button.offsetHeight
+  if (top < rail.scrollTop + 4) {
+    rail.scrollTop = Math.max(0, top - 4)
+  } else if (bottom > rail.scrollTop + rail.clientHeight - 4) {
+    rail.scrollTop = bottom - rail.clientHeight + 4
+  }
+}
+
+function updateActiveUserQuestion() {
+  const list = messageList.value
+  const questions = userQuestions.value
+  if (!list || questions.length === 0) {
+    activeUserQuestionId.value = null
+    return
+  }
+
+  const listRect = list.getBoundingClientRect()
+  const anchor = listRect.top + Math.min(180, list.clientHeight * 0.28)
+  const elements = new Map(
+    Array.from(
+      list.querySelectorAll<HTMLElement>('.assistant-user-message'),
+    ).map((element) => [element.dataset.messageId, element]),
+  )
+  const positions = questions.flatMap((question) => {
+    const element = elements.get(question.id)
+    return element
+      ? [{ id: question.id, top: element.getBoundingClientRect().top }]
+      : []
+  })
+  const activeId = activeQuestionAt(positions, anchor)
+  activeUserQuestionId.value = activeId
+  if (activeId) {
+    void nextTick(() => ensureActiveQuestionVisible(activeId))
+  }
+}
+
+function jumpToUserQuestion(messageId: string) {
+  const list = messageList.value
+  const element = findUserMessageElement(messageId)
+  if (!list || !element) {
+    return
+  }
+
+  hideSessionTooltip()
+  followsLatest.value = false
+  activeUserQuestionId.value = messageId
+  const listRect = list.getBoundingClientRect()
+  const elementRect = element.getBoundingClientRect()
+  list.scrollTo({
+    top: Math.max(0, list.scrollTop + elementRect.top - listRect.top - 24),
+    behavior: 'smooth',
+  })
+}
+
+function scheduleScrollToLatest(force = false) {
+  if (force) {
+    followsLatest.value = true
+    distanceFromLatest.value = 0
+  }
+  if (!followsLatest.value) {
+    return
+  }
+
   void nextTick(() => {
-    if (!messageList.value) {
+    if (!followsLatest.value) {
       return
     }
-
-    const reduceMotion = window.matchMedia(
-      '(prefers-reduced-motion: reduce)',
-    ).matches
-
-    messageList.value.scrollTo({
-      top: messageList.value.scrollHeight,
-      behavior: smooth && !reduceMotion ? 'smooth' : 'auto',
+    window.cancelAnimationFrame(scrollFrame ?? 0)
+    scrollFrame = window.requestAnimationFrame(() => {
+      scrollFrame = undefined
+      if (!followsLatest.value || !messageList.value) {
+        return
+      }
+      messageList.value.scrollTop = messageList.value.scrollHeight
+      updateScrollState()
+      updateActiveUserQuestion()
     })
   })
+}
+
+function jumpToLatest() {
+  hideSessionTooltip()
+  scheduleScrollToLatest(true)
+}
+
+function handleMessageScroll() {
+  hideSessionTooltip()
+  updateScrollState()
+  updateActiveUserQuestion()
+}
+
+function handleMessageWheel(event: WheelEvent) {
+  if (event.deltaY < 0) {
+    followsLatest.value = false
+  }
+}
+
+function resizeComposer() {
+  const element = composer.value
+  if (!element) {
+    return
+  }
+  element.style.height = 'auto'
+  const nextHeight = Math.min(
+    Math.max(element.scrollHeight, 48),
+    COMPOSER_MAX_HEIGHT,
+  )
+  element.style.height = `${nextHeight}px`
+  element.style.overflowY =
+    element.scrollHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden'
+}
+
+function handleWindowResize() {
+  hideSessionTooltip()
+  resizeComposer()
+  updateContentColumnMetrics()
+  updateScrollState()
+  updateActiveUserQuestion()
+}
+
+function hideSessionTooltip() {
+  window.clearTimeout(tooltipTimer)
+  tooltipTimer = undefined
+  sessionTooltip.value = null
+}
+
+function prepareSessionTitleScroll(event: Event) {
+  const target = event.currentTarget
+  if (!(target instanceof HTMLElement)) {
+    return
+  }
+  const viewport = target.querySelector<HTMLElement>(
+    '.assistant-history__title',
+  )
+  const label = target.querySelector<HTMLElement>(
+    '.assistant-history__title-text',
+  )
+  if (!viewport || !label) {
+    return
+  }
+
+  viewport.style.removeProperty('--assistant-title-shift')
+  viewport.style.removeProperty('--assistant-title-duration')
+  const overflow = label.scrollWidth - viewport.clientWidth
+  if (overflow <= 4) {
+    return
+  }
+
+  const distance = overflow + 8
+  viewport.style.setProperty('--assistant-title-shift', `-${distance}px`)
+  viewport.style.setProperty(
+    '--assistant-title-duration',
+    `${Math.min(5, Math.max(1.2, distance / 55))}s`,
+  )
+}
+
+function showFloatingTooltip(payload: {
+  immediate: boolean
+  target: HTMLElement
+  text: string
+}) {
+  hideSessionTooltip()
+  const text = payload.text.trim()
+  const target = payload.target
+  if (!text || !target.isConnected) {
+    return
+  }
+
+  const place = () => {
+    if (!target.isConnected) {
+      return
+    }
+    const rect = target.getBoundingClientRect()
+    const maxWidth = Math.min(520, window.innerWidth - 24)
+    const left = Math.min(
+      Math.max(12, rect.left),
+      Math.max(12, window.innerWidth - maxWidth - 12),
+    )
+    const placement = rect.top >= 72 ? 'above' : 'below'
+    sessionTooltip.value = {
+      left,
+      placement,
+      title: text,
+      top: placement === 'above' ? rect.top - 8 : rect.bottom + 8,
+    }
+  }
+
+  if (payload.immediate) {
+    place()
+    return
+  }
+  tooltipTimer = window.setTimeout(place, TOOLTIP_DELAY)
+}
+
+function showFloatingTooltipForEvent(
+  event: Event,
+  text: string,
+  immediate = false,
+) {
+  const target = event.currentTarget
+  if (target instanceof HTMLElement) {
+    showFloatingTooltip({ immediate, target, text })
+  }
 }
 
 async function submitMessage() {
@@ -62,8 +389,9 @@ async function submitMessage() {
     return
   }
 
-  scrollToLatest()
+  jumpToLatest()
   await nextTick()
+  resizeComposer()
   composer.value?.focus()
 }
 
@@ -74,21 +402,40 @@ function usePrompt(prompt: string) {
 
 async function startNewConversation() {
   assistant.startNewConversation()
-  historyDrawerOpen.value = false
   await nextTick()
-  scrollToLatest(false)
+  jumpToLatest()
+  resizeComposer()
   composer.value?.focus()
 }
 
 async function selectSession(sessionId: string) {
+  hideSessionTooltip()
   await assistant.selectSession(sessionId)
-  historyDrawerOpen.value = false
   await nextTick()
-  scrollToLatest(false)
+  jumpToLatest()
+  resizeComposer()
   composer.value?.focus()
 }
 
+async function loadOlderMessages() {
+  const list = messageList.value
+  if (!list) {
+    await assistant.loadMoreMessages()
+    return
+  }
+
+  followsLatest.value = false
+  const distanceFromBottomBefore = list.scrollHeight - list.scrollTop
+  await assistant.loadMoreMessages()
+  await nextTick()
+  list.scrollTop = Math.max(0, list.scrollHeight - distanceFromBottomBefore)
+  updateContentColumnMetrics()
+  updateScrollState()
+  updateActiveUserQuestion()
+}
+
 async function beginRename(session: AssistantSession) {
+  hideSessionTooltip()
   editingSessionId.value = session.id
   renameDraft.value = session.title
   await nextTick()
@@ -120,6 +467,7 @@ async function saveRename() {
 }
 
 async function requestDelete(session: AssistantSession) {
+  hideSessionTooltip()
   deleteCandidate.value = session
   await nextTick()
   deleteDialog.value?.querySelector<HTMLElement>('button')?.focus()
@@ -135,22 +483,20 @@ async function confirmDelete() {
   deleteSaving.value = false
   if (deleted) {
     deleteCandidate.value = null
-    historyDrawerOpen.value = false
     await nextTick()
-    scrollToLatest(false)
+    jumpToLatest()
+    resizeComposer()
     composer.value?.focus()
   }
 }
 
-async function toggleHistoryDrawer() {
-  historyDrawerOpen.value = !historyDrawerOpen.value
-
-  if (historyDrawerOpen.value) {
-    await nextTick()
-    historyPanel.value
-      ?.querySelector<HTMLElement>('button')
-      ?.focus()
-  }
+async function toggleAssistantSidebar() {
+  hideSessionTooltip()
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  await nextTick()
+  updateContentColumnMetrics()
+  updateScrollState()
+  updateActiveUserQuestion()
 }
 
 function handleComposerKeydown(event: KeyboardEvent) {
@@ -183,6 +529,11 @@ function handleWindowKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
 
+    if (sessionTooltip.value) {
+      hideSessionTooltip()
+      return
+    }
+
     if (deleteCandidate.value) {
       deleteCandidate.value = null
       return
@@ -190,11 +541,6 @@ function handleWindowKeydown(event: KeyboardEvent) {
 
     if (editingSessionId.value) {
       cancelRename()
-      return
-    }
-
-    if (historyDrawerOpen.value) {
-      historyDrawerOpen.value = false
       return
     }
 
@@ -228,28 +574,66 @@ function handleWindowKeydown(event: KeyboardEvent) {
 watch(
   () => assistant.currentSession?.id,
   () => {
-    scrollToLatest(false)
+    jumpToLatest()
+    void nextTick(updateActiveUserQuestion)
   },
 )
 
 watch(
   () => assistant.messages,
   () => {
-    scrollToLatest(assistant.isGenerating)
+    scheduleScrollToLatest()
+    void nextTick(() => {
+      updateContentColumnMetrics()
+      updateActiveUserQuestion()
+    })
   },
   { deep: true },
+)
+
+watch(
+  () => userQuestions.value.map((question) => question.id).join('|'),
+  () => {
+    void nextTick(updateActiveUserQuestion)
+  },
+)
+
+watch(
+  () => assistant.draft,
+  () => {
+    void nextTick(resizeComposer)
+  },
+)
+
+watch(
+  () => assistant.isOpen,
+  (isOpen) => {
+    if (!isOpen) {
+      hideSessionTooltip()
+    }
+  },
 )
 
 onMounted(() => {
   previousBodyOverflow = document.body.style.overflow
   document.body.style.overflow = 'hidden'
   window.addEventListener('keydown', handleWindowKeydown)
-  void nextTick(() => composer.value?.focus())
+  window.addEventListener('resize', handleWindowResize)
+  void nextTick(() => {
+    composer.value?.focus()
+    resizeComposer()
+    updateContentColumnMetrics()
+    updateScrollState()
+    updateActiveUserQuestion()
+  })
 })
 
 onBeforeUnmount(() => {
   document.body.style.overflow = previousBodyOverflow
   window.removeEventListener('keydown', handleWindowKeydown)
+  window.removeEventListener('resize', handleWindowResize)
+  window.clearTimeout(tooltipTimer)
+  window.cancelAnimationFrame(scrollFrame ?? 0)
 })
 </script>
 
@@ -264,23 +648,15 @@ onBeforeUnmount(() => {
         <section
           ref="panel"
           class="assistant-window"
+          :class="{ 'assistant-window--sidebar-collapsed': sidebarCollapsed }"
           role="dialog"
           aria-modal="true"
           aria-labelledby="assistant-panel-title"
         >
-          <button
-            v-if="historyDrawerOpen"
-            type="button"
-            class="assistant-history-scrim"
-            aria-label="关闭会话历史"
-            @click="historyDrawerOpen = false"
-          ></button>
-
           <aside
             id="assistant-history"
             ref="historyPanel"
             class="assistant-sidebar"
-            :class="{ 'assistant-sidebar--open': historyDrawerOpen }"
             aria-label="智能助手会话历史"
           >
             <div class="assistant-brand">
@@ -304,6 +680,34 @@ onBeforeUnmount(() => {
                 </svg>
               </span>
               <b>MES 智能助手</b>
+              <button
+                type="button"
+                class="assistant-history-toggle assistant-sidebar-toggle"
+                :aria-label="sidebarToggleLabel"
+                aria-controls="assistant-history"
+                @click="toggleAssistantSidebar"
+                @mouseenter="
+                  showFloatingTooltipForEvent($event, sidebarToggleLabel)
+                "
+                @mouseleave="hideSessionTooltip"
+              >
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect
+                    x="4"
+                    y="4"
+                    width="16"
+                    height="16"
+                    rx="4"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                  />
+                  <path
+                    d="M9 4V20"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                  />
+                </svg>
+              </button>
             </div>
 
             <button
@@ -324,7 +728,7 @@ onBeforeUnmount(() => {
 
             <small class="assistant-history-label">最近对话</small>
 
-            <div class="assistant-history">
+            <div class="assistant-history" @scroll.passive="hideSessionTooltip">
               <p v-if="assistant.isLoadingSessions && assistant.sessions.length === 0">
                 正在加载对话…
               </p>
@@ -347,6 +751,8 @@ onBeforeUnmount(() => {
                 v-else
                 :key="session.id"
                 class="assistant-history__row"
+                @focusin="prepareSessionTitleScroll"
+                @mouseenter="prepareSessionTitleScroll"
               >
                 <form
                   v-if="editingSessionId === session.id"
@@ -381,24 +787,13 @@ onBeforeUnmount(() => {
                         ? 'true'
                         : undefined
                     "
+                    :aria-label="`打开会话：${session.title}`"
                     @click="selectSession(session.id)"
                   >
-                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M6.5 4.5H15.5L19 8V19.5H6.5V4.5Z"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linejoin="round"
-                      />
-                      <path
-                        d="M15.3 4.7V8.3H19M9.5 12H16M9.5 15.5H14"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linecap="round"
-                      />
-                    </svg>
-                    <span>
-                      <b>{{ session.title }}</b>
+                    <span class="assistant-history__title">
+                      <b class="assistant-history__title-text">
+                        {{ session.title }}
+                      </b>
                     </span>
                   </button>
                   <div class="assistant-history__actions">
@@ -406,8 +801,15 @@ onBeforeUnmount(() => {
                       v-if="!session.isDraft"
                       type="button"
                       aria-label="重命名会话"
-                      title="重命名"
+                      @blur="hideSessionTooltip"
                       @click="beginRename(session)"
+                      @focus="
+                        showFloatingTooltipForEvent($event, '重命名', true)
+                      "
+                      @mouseenter="
+                        showFloatingTooltipForEvent($event, '重命名')
+                      "
+                      @mouseleave="hideSessionTooltip"
                     >
                       <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                         <path
@@ -426,8 +828,13 @@ onBeforeUnmount(() => {
                     <button
                       type="button"
                       aria-label="删除会话"
-                      title="删除"
+                      @blur="hideSessionTooltip"
                       @click="requestDelete(session)"
+                      @focus="
+                        showFloatingTooltipForEvent($event, '删除', true)
+                      "
+                      @mouseenter="showFloatingTooltipForEvent($event, '删除')"
+                      @mouseleave="hideSessionTooltip"
                     >
                       <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                         <path
@@ -508,34 +915,63 @@ onBeforeUnmount(() => {
             </section>
           </div>
 
-          <div class="assistant-main">
+          <div ref="mainPanel" class="assistant-main">
             <header class="assistant-main__header">
               <div class="assistant-main__title">
                 <button
+                  v-if="sidebarCollapsed"
                   type="button"
                   class="assistant-history-toggle"
-                  aria-label="打开会话历史"
+                  :aria-label="sidebarToggleLabel"
                   aria-controls="assistant-history"
-                  :aria-expanded="historyDrawerOpen"
-                  @click="toggleHistoryDrawer"
+                  @click="toggleAssistantSidebar"
+                  @mouseenter="
+                    showFloatingTooltipForEvent($event, sidebarToggleLabel)
+                  "
+                  @mouseleave="hideSessionTooltip"
                 >
                   <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path
-                      d="M5 7H19M5 12H15M5 17H19"
+                    <rect
+                      x="4"
+                      y="4"
+                      width="16"
+                      height="16"
+                      rx="4"
                       stroke="currentColor"
-                      stroke-width="1.8"
-                      stroke-linecap="round"
+                      stroke-width="1.7"
+                    />
+                    <path
+                      d="M9 4V20"
+                      stroke="currentColor"
+                      stroke-width="1.7"
                     />
                   </svg>
                 </button>
                 <div>
-                  <h2 id="assistant-panel-title">知识问答与维护分析</h2>
-                  <p>
-                    {{
-                      assistant.currentSession?.title ||
-                      '当前工作台 · 设备预测性维护'
-                    }}
-                  </p>
+                  <h2
+                    id="assistant-panel-title"
+                    :tabindex="assistant.currentSession?.title ? 0 : undefined"
+                    :aria-label="
+                      assistant.currentSession?.title || 'MES 智能助手'
+                    "
+                    @mouseenter="
+                      showFloatingTooltipForEvent(
+                        $event,
+                        assistant.currentSession?.title || '',
+                      )
+                    "
+                    @mouseleave="hideSessionTooltip"
+                    @focus="
+                      showFloatingTooltipForEvent(
+                        $event,
+                        assistant.currentSession?.title || '',
+                        true,
+                      )
+                    "
+                    @blur="hideSessionTooltip"
+                  >
+                    {{ assistant.currentSession?.title || 'MES 智能助手' }}
+                  </h2>
                 </div>
               </div>
 
@@ -556,7 +992,13 @@ onBeforeUnmount(() => {
               </button>
             </header>
 
-            <div ref="messageList" class="assistant-content">
+            <div class="assistant-content-shell">
+            <div
+              ref="messageList"
+              class="assistant-content"
+              @scroll.passive="handleMessageScroll"
+              @wheel.passive="handleMessageWheel"
+            >
               <div
                 v-if="assistant.sessionError"
                 class="assistant-session-notice"
@@ -715,7 +1157,7 @@ onBeforeUnmount(() => {
                   type="button"
                   class="assistant-load-older"
                   :disabled="assistant.isLoadingMoreMessages"
-                  @click="assistant.loadMoreMessages()"
+                  @click="loadOlderMessages"
                 >
                   {{
                     assistant.isLoadingMoreMessages
@@ -733,25 +1175,30 @@ onBeforeUnmount(() => {
                     :data-message-id="message.id"
                     :data-request-id="message.requestId"
                   >
-                    <span class="assistant-user-message__avatar" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" fill="none">
-                        <circle
-                          cx="12"
-                          cy="8"
-                          r="3.2"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                        />
-                        <path
-                          d="M5.5 19C6.3 15.8 8.7 14.2 12 14.2C15.3 14.2 17.7 15.8 18.5 19"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                        />
-                      </svg>
-                    </span>
                     <div class="assistant-user-message__body">
                       <p>{{ message.content }}</p>
+                      <div class="assistant-user-message__actions">
+                        <time
+                          :aria-label="formatFullMessageTime(message.createdAt)"
+                          :datetime="message.createdAt"
+                          @mouseenter="
+                            showFloatingTooltipForEvent(
+                              $event,
+                              formatFullMessageTime(message.createdAt),
+                            )
+                          "
+                          @mouseleave="hideSessionTooltip"
+                        >
+                          {{ formatMessageTime(message.createdAt) }}
+                        </time>
+                        <MessageCopyButton
+                          v-if="message.content.trim()"
+                          :content="message.content"
+                          label="复制用户消息"
+                          @tooltip-hide="hideSessionTooltip"
+                          @tooltip-show="showFloatingTooltip"
+                        />
+                      </div>
                     </div>
                   </article>
 
@@ -842,7 +1289,34 @@ onBeforeUnmount(() => {
                         stroke-linecap="round"
                       />
                     </svg>
-                    {{ message.content }}
+                    <div class="assistant-cancelled__body">
+                      <span class="assistant-cancelled__text">
+                        {{ message.content }}
+                      </span>
+                      <div class="assistant-cancelled__actions">
+                        <MessageCopyButton
+                          v-if="canCopyAssistantMessage(message)"
+                          :content="message.content"
+                          label="复制未完成回答"
+                          rich-text
+                          @tooltip-hide="hideSessionTooltip"
+                          @tooltip-show="showFloatingTooltip"
+                        />
+                        <time
+                          :aria-label="formatFullMessageTime(message.createdAt)"
+                          :datetime="message.createdAt"
+                          @mouseenter="
+                            showFloatingTooltipForEvent(
+                              $event,
+                              formatFullMessageTime(message.createdAt),
+                            )
+                          "
+                          @mouseleave="hideSessionTooltip"
+                        >
+                          {{ formatMessageTime(message.createdAt) }}
+                        </time>
+                      </div>
+                    </div>
                   </article>
 
                   <article
@@ -870,6 +1344,29 @@ onBeforeUnmount(() => {
                     <div>
                       <b>本次回答未完成</b>
                       <p>{{ message.content }}</p>
+                      <div class="assistant-error__actions">
+                        <MessageCopyButton
+                          v-if="canCopyAssistantMessage(message)"
+                          :content="message.content"
+                          label="复制错误信息"
+                          rich-text
+                          @tooltip-hide="hideSessionTooltip"
+                          @tooltip-show="showFloatingTooltip"
+                        />
+                        <time
+                          :aria-label="formatFullMessageTime(message.createdAt)"
+                          :datetime="message.createdAt"
+                          @mouseenter="
+                            showFloatingTooltipForEvent(
+                              $event,
+                              formatFullMessageTime(message.createdAt),
+                            )
+                          "
+                          @mouseleave="hideSessionTooltip"
+                        >
+                          {{ formatMessageTime(message.createdAt) }}
+                        </time>
+                      </div>
                     </div>
                   </article>
 
@@ -879,64 +1376,123 @@ onBeforeUnmount(() => {
                     :data-message-id="message.id"
                     :data-request-id="message.requestId"
                   >
-                    <div class="assistant-answer__identity">
-                      <span class="assistant-answer__avatar" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none">
-                          <rect
-                            x="3.5"
-                            y="6"
-                            width="17"
-                            height="13"
-                            rx="4"
-                            stroke="currentColor"
-                            stroke-width="1.6"
-                          />
-                          <path
-                            d="M12 2.8V6M8.2 11H8.1M15.8 11H15.7M8 15H16"
-                            stroke="currentColor"
-                            stroke-width="1.6"
-                            stroke-linecap="round"
-                          />
-                        </svg>
-                      </span>
-                    </div>
-
-                    <div class="assistant-answer__body">
                     <div
-                      class="assistant-answer__content"
-                      v-html="renderMarkdown(message.content)"
-                    ></div>
-
-                    <section
-                      v-if="message.citations?.length"
-                      class="assistant-citations"
+                      v-if="assistantWorkDurationLabel(message)"
+                      class="assistant-answer__worked"
                     >
-                      <header>
-                        <h4>引用来源</h4>
-                        <span>{{ message.citations.length }} 条</span>
-                      </header>
-                      <ul>
-                        <li
-                          v-for="(citation, index) in message.citations"
-                          :key="citation.id"
+                      Worked for {{ assistantWorkDurationLabel(message) }}
+                    </div>
+                    <div class="assistant-answer__main">
+                      <div class="assistant-answer__body">
+                        <div
+                          class="assistant-answer__content"
+                          v-html="renderMarkdown(message.content)"
+                        ></div>
+
+                        <section
+                          v-if="message.citations?.length"
+                          class="assistant-citations"
                         >
-                          <span class="assistant-citations__index">
-                            {{ String(index + 1).padStart(2, '0') }}
-                          </span>
-                          <div>
-                            <b>{{ citation.title }}</b>
-                            <small v-if="formatCitationMeta(citation)">
-                              {{ formatCitationMeta(citation) }}
-                            </small>
-                          </div>
-                        </li>
-                      </ul>
-                    </section>
+                          <header>
+                            <h4>引用来源</h4>
+                            <span>{{ message.citations.length }} 条</span>
+                          </header>
+                          <ul>
+                            <li
+                              v-for="(citation, index) in message.citations"
+                              :key="citation.id"
+                            >
+                              <span class="assistant-citations__index">
+                                {{ String(index + 1).padStart(2, '0') }}
+                              </span>
+                              <div>
+                                <b>{{ citation.title }}</b>
+                                <small v-if="formatCitationMeta(citation)">
+                                  {{ formatCitationMeta(citation) }}
+                                </small>
+                              </div>
+                            </li>
+                          </ul>
+                        </section>
+                      </div>
+                    <div
+                      v-if="canCopyAssistantMessage(message)"
+                      class="assistant-answer__actions"
+                    >
+                      <MessageCopyButton
+                        :content="message.content"
+                        label="复制模型回答"
+                        rich-text
+                        @tooltip-hide="hideSessionTooltip"
+                        @tooltip-show="showFloatingTooltip"
+                      />
+                      <time
+                        :aria-label="formatFullMessageTime(message.createdAt)"
+                        :datetime="message.createdAt"
+                        @mouseenter="
+                          showFloatingTooltipForEvent(
+                            $event,
+                            formatFullMessageTime(message.createdAt),
+                          )
+                        "
+                        @mouseleave="hideSessionTooltip"
+                      >
+                        {{ formatMessageTime(message.createdAt) }}
+                      </time>
+                    </div>
                     </div>
 
                   </article>
                 </template>
               </div>
+            </div>
+              <nav
+                v-if="userQuestions.length > 1"
+                ref="questionRail"
+                class="assistant-question-rail"
+                aria-label="用户提问快速跳转"
+              >
+                <button
+                  v-for="(question, index) in userQuestions"
+                  :key="question.id"
+                  type="button"
+                  :data-question-id="question.id"
+                  :aria-label="`跳转到提问 ${index + 1}：${question.content}`"
+                  :aria-current="
+                    activeUserQuestionId === question.id ? 'true' : undefined
+                  "
+                  :class="{
+                    'assistant-question-rail__item--active':
+                      activeUserQuestionId === question.id,
+                  }"
+                  class="assistant-question-rail__item"
+                  @click="jumpToUserQuestion(question.id)"
+                  @mouseenter="
+                    showFloatingTooltipForEvent($event, question.content)
+                  "
+                  @mouseleave="hideSessionTooltip"
+                />
+              </nav>
+              <button
+                v-if="
+                  distanceFromLatest > SCROLL_TO_LATEST_BUTTON_THRESHOLD &&
+                  assistant.messages.length > 0
+                "
+                type="button"
+                class="assistant-scroll-latest"
+                @click="jumpToLatest"
+              >
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M12 5V18M6.5 12.5L12 18L17.5 12.5"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                回到底部
+              </button>
             </div>
 
             <form class="assistant-compose" @submit.prevent="submitMessage">
@@ -946,7 +1502,7 @@ onBeforeUnmount(() => {
                   <textarea
                     ref="composer"
                     v-model="assistant.draft"
-                    rows="3"
+                    rows="2"
                     placeholder="向 MES 智能助手提问，例如：请分析 AS06 备电续航下降事件"
                     aria-label="输入问题"
                     @keydown="handleComposerKeydown"
@@ -981,6 +1537,18 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </Transition>
+    <div
+      v-if="assistant.isOpen && sessionTooltip"
+      class="assistant-floating-tooltip"
+      :class="`assistant-floating-tooltip--${sessionTooltip.placement}`"
+      :style="{
+        left: `${sessionTooltip.left}px`,
+        top: `${sessionTooltip.top}px`,
+      }"
+      role="tooltip"
+    >
+      {{ sessionTooltip.title }}
+    </div>
   </Teleport>
 </template>
 
@@ -1008,28 +1576,41 @@ onBeforeUnmount(() => {
   border-radius: 14px;
   background: #fff;
   box-shadow: 0 18px 58px rgb(5 31 56 / 28%);
+  transition: grid-template-columns 180ms ease;
 }
 
 .assistant-sidebar {
   display: flex;
   min-height: 0;
+  min-width: 0;
   flex-direction: column;
+  overflow: hidden;
   padding: 25px 18px 20px;
   border-right: 1px solid #e4eaf0;
   background: #f3f6fa;
+  opacity: 1;
+  transform: translateX(0);
+  visibility: visible;
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease,
+    visibility 0s linear;
 }
 
 .assistant-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   margin-bottom: 27px;
   color: #165fa4;
   font-size: 16px;
 }
 
 .assistant-brand b {
+  min-width: 0;
+  flex: 1;
   font-weight: 650;
+  white-space: nowrap;
 }
 
 .assistant-brand__icon {
@@ -1146,28 +1727,46 @@ onBeforeUnmount(() => {
   color: #1765ae;
 }
 
-.assistant-history__item svg {
-  width: 16px;
-  height: 16px;
-  flex: none;
-}
-
-.assistant-history__item span {
-  display: grid;
+.assistant-history__title {
+  position: relative;
+  display: block;
   min-width: 0;
+  flex: 1;
   overflow: hidden;
-  gap: 4px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - 14px),
+    transparent
+  );
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
 }
 
-.assistant-history__item b {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.assistant-history__title-text {
+  display: block;
+  width: max-content;
+  max-width: none;
+  overflow: visible;
   white-space: nowrap;
+  transform: translateX(0);
+  transition: transform 240ms ease-out;
+  will-change: transform;
 }
 
-.assistant-history__item b {
+.assistant-history__title-text {
   font-size: 13px;
   font-weight: 500;
+}
+
+.assistant-history__row:hover .assistant-history__title,
+.assistant-history__row:focus-within .assistant-history__title {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.assistant-history__row:hover .assistant-history__title-text,
+.assistant-history__row:focus-within .assistant-history__title-text {
+  transform: translateX(var(--assistant-title-shift, 0));
+  transition-duration: var(--assistant-title-duration, 1.4s);
 }
 
 .assistant-history__actions {
@@ -1275,11 +1874,6 @@ onBeforeUnmount(() => {
   color: #637e97;
 }
 
-.assistant-history-scrim {
-  display: none;
-  border: 0;
-}
-
 .assistant-confirm-scrim {
   position: absolute;
   z-index: 6;
@@ -1337,10 +1931,14 @@ onBeforeUnmount(() => {
 }
 
 .assistant-main {
+  position: relative;
   display: grid;
   min-width: 0;
   min-height: 0;
   grid-template-rows: auto minmax(0, 1fr) auto;
+  --assistant-column-gutter: clamp(56px, 6vw, 72px);
+  --assistant-column-max: 960px;
+  --assistant-scrollbar-width: 0px;
 }
 
 .assistant-main__header {
@@ -1360,41 +1958,62 @@ onBeforeUnmount(() => {
   gap: 12px;
 }
 
+.assistant-main__title > div {
+  min-width: 0;
+}
+
 .assistant-main__title h2 {
+  max-width: min(680px, 62vw);
   margin: 0;
   overflow: hidden;
   color: #243f57;
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 650;
+  line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.assistant-main__title p {
-  max-width: 620px;
-  margin: 6px 0 0;
-  overflow: hidden;
-  color: #8092a4;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.assistant-main__title h2[tabindex] {
+  cursor: help;
 }
 
 .assistant-history-toggle {
-  display: none;
-  width: 34px;
-  height: 34px;
+  display: grid;
+  width: 32px;
+  height: 32px;
   flex: none;
   place-items: center;
-  border: 1px solid #d9e4ee;
-  border-radius: 7px;
-  background: #fff;
-  color: #4d6f8c;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #687684;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.assistant-history-toggle:hover {
+  background: #e7eef5;
+  color: #425a6f;
 }
 
 .assistant-history-toggle svg {
   width: 20px;
   height: 20px;
+}
+
+.assistant-sidebar-toggle {
+  width: 28px;
+  height: 28px;
+  margin-right: -3px;
+  color: #6f7f8e;
+}
+
+.assistant-sidebar-toggle svg {
+  width: 19px;
+  height: 19px;
 }
 
 .assistant-close {
@@ -1419,17 +2038,118 @@ onBeforeUnmount(() => {
   height: 23px;
 }
 
-.assistant-content {
+.assistant-content-shell {
+  position: relative;
+  display: flex;
   min-height: 0;
+}
+
+.assistant-content {
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
   overflow-y: auto;
-  padding: 28px 44px 30px;
+  padding: 28px var(--assistant-column-gutter) 30px;
   scrollbar-color: #bdcbd8 transparent;
   scrollbar-width: thin;
 }
 
+.assistant-question-rail {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: 10px;
+  display: grid;
+  max-height: calc(100% - 48px);
+  gap: 8px;
+  overflow-y: auto;
+  padding: 4px;
+  scrollbar-width: none;
+  transform: translateY(-50%);
+}
+
+.assistant-question-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.assistant-question-rail__item {
+  width: 16px;
+  height: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #c9c9c9;
+  transition:
+    width 120ms ease,
+    background 120ms ease;
+}
+
+.assistant-question-rail__item:hover {
+  width: 18px;
+  background: #858b91;
+}
+
+.assistant-question-rail__item--active {
+  width: 18px;
+  background: #5f666d;
+}
+
+.assistant-scroll-latest {
+  position: absolute;
+  z-index: 2;
+  right: calc(var(--assistant-column-gutter) + 12px);
+  bottom: 18px;
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid #cbdbeb;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 5px 18px rgb(30 69 102 / 14%);
+  color: #3d7099;
+  font-size: 12px;
+}
+
+.assistant-scroll-latest:hover {
+  border-color: #9fbdd6;
+  background: #f9fcff;
+  color: #235f90;
+}
+
+.assistant-scroll-latest svg {
+  width: 16px;
+  height: 16px;
+}
+
+.assistant-floating-tooltip {
+  position: fixed;
+  z-index: 112;
+  width: max-content;
+  max-width: min(520px, calc(100vw - 24px));
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: #202020;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  text-align: center;
+  white-space: normal;
+}
+
+.assistant-floating-tooltip--above {
+  transform: translateY(-100%);
+}
+
 .assistant-session-notice {
   display: flex;
-  max-width: 820px;
+  width: min(100%, var(--assistant-column-max));
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1450,7 +2170,7 @@ onBeforeUnmount(() => {
 }
 
 .assistant-message-loading {
-  max-width: 820px;
+  width: min(100%, var(--assistant-column-max));
   margin: 34px auto;
   color: #8294a5;
   font-size: 13px;
@@ -1473,9 +2193,10 @@ onBeforeUnmount(() => {
 }
 
 .assistant-welcome {
-  max-width: 700px;
+  width: min(100%, var(--assistant-column-max));
   margin: 34px auto 0;
   text-align: center;
+  transition: width 180ms ease;
 }
 
 .assistant-welcome__icon {
@@ -1581,34 +2302,16 @@ onBeforeUnmount(() => {
 }
 
 .assistant-conversation {
-  max-width: 820px;
+  width: min(100%, var(--assistant-column-max));
   margin: 0 auto;
   padding-bottom: 8px;
+  transition: width 180ms ease;
 }
 
 .assistant-user-message {
   display: flex;
-  flex-direction: row-reverse;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 12px;
+  justify-content: flex-end;
   margin: 2px 0 28px;
-}
-
-.assistant-user-message__avatar {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  flex: none;
-  place-items: center;
-  border-radius: 50%;
-  background: #edf3f8;
-  color: #6283a2;
-}
-
-.assistant-user-message__avatar svg {
-  width: 22px;
-  height: 22px;
 }
 
 .assistant-user-message__body {
@@ -1621,7 +2324,7 @@ onBeforeUnmount(() => {
 .assistant-user-message__body p {
   margin: 0;
   padding: 8px 12px;
-  border-radius: 12px 4px 12px 12px;
+  border-radius: 18px;
   background: #f0f5fa;
   color: #38546c;
   font-size: 13px;
@@ -1631,9 +2334,33 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
+.assistant-user-message__actions {
+  display: flex;
+  min-height: 26px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.assistant-user-message:hover .assistant-user-message__actions,
+.assistant-user-message:focus-within .assistant-user-message__actions,
+.assistant-answer:hover .assistant-answer__actions,
+.assistant-answer:focus-within .assistant-answer__actions,
+.assistant-cancelled:hover .assistant-cancelled__actions,
+.assistant-cancelled:focus-within .assistant-cancelled__actions,
+.assistant-error:hover .assistant-error__actions,
+.assistant-error:focus-within .assistant-error__actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .assistant-progress {
-  max-width: 720px;
-  margin: 4px auto 28px;
+  width: 100%;
+  margin: 4px 0 28px;
 }
 
 .assistant-progress > header {
@@ -1763,10 +2490,32 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
 }
 
-.assistant-cancelled svg {
+.assistant-cancelled > svg {
   width: 19px;
   height: 19px;
   flex: none;
+}
+
+.assistant-cancelled__body {
+  min-width: 0;
+  flex: 1;
+}
+
+.assistant-cancelled__text {
+  display: block;
+  white-space: pre-wrap;
+}
+
+.assistant-cancelled__actions {
+  display: flex;
+  min-height: 26px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
 }
 
 .assistant-error {
@@ -1802,15 +2551,37 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
 }
 
-.assistant-answer {
+.assistant-error > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.assistant-error__actions {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding-right: 44px;
+  min-height: 26px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.assistant-answer {
+  display: block;
   margin-bottom: 34px;
   color: #516a82;
   font-size: 14px;
   line-height: 1.9;
+}
+
+.assistant-answer__worked {
+  margin: 0 0 8px;
+  color: #8c969f;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
 }
 
 .assistant-answer__content--streaming {
@@ -1821,91 +2592,97 @@ onBeforeUnmount(() => {
   background: #fbfcfd;
 }
 
-.assistant-answer__identity {
-  display: flex;
-  width: 30px;
-  flex: none;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-}
-
-.assistant-answer__avatar {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border-radius: 50%;
-  background: #edf3f8;
-  color: #1e6db0;
-}
-
-.assistant-answer__avatar svg {
-  width: 21px;
-  height: 21px;
+.assistant-answer__main {
+  width: 100%;
+  min-width: 0;
 }
 
 .assistant-answer__body {
+  width: 100%;
   min-width: 0;
-  flex: 1;
-  padding: 10px 13px 8px;
-  border: 1px solid #e1eaf2;
-  border-radius: 4px 12px 12px 12px;
-  background: #fbfcfe;
-  box-shadow: 0 1px 2px rgb(31 71 103 / 4%);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
-.assistant-answer__content > :first-child {
-  margin: 0 0 12px;
+.assistant-answer__actions {
+  display: flex;
+  min-height: 26px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-top: 2px;
+  padding-left: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
 }
 
-.assistant-answer__content h1,
-.assistant-answer__content h2,
-.assistant-answer__content h3,
-.assistant-answer__content h4,
-.assistant-answer__content h5,
-.assistant-answer__content h6 {
+.assistant-user-message__actions time,
+.assistant-cancelled__actions time,
+.assistant-error__actions time,
+.assistant-answer__actions time {
+  color: #8b97a3;
+  cursor: help;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  user-select: none;
+}
+
+.assistant-answer__content :deep(> :first-child) {
+  margin-top: 0;
+}
+
+.assistant-answer__content :deep(h1),
+.assistant-answer__content :deep(h2),
+.assistant-answer__content :deep(h3),
+.assistant-answer__content :deep(h4),
+.assistant-answer__content :deep(h5),
+.assistant-answer__content :deep(h6) {
   margin: 23px 0 11px;
   color: #203b54;
   font-weight: 650;
   line-height: 1.5;
 }
 
-.assistant-answer__content h1 {
+.assistant-answer__content :deep(h1) {
   font-size: 23px;
 }
 
-.assistant-answer__content h2 {
+.assistant-answer__content :deep(h2) {
   font-size: 20px;
 }
 
-.assistant-answer__content h3 {
+.assistant-answer__content :deep(h3) {
   font-size: 18px;
 }
 
-.assistant-answer__content h4,
-.assistant-answer__content h5,
-.assistant-answer__content h6 {
+.assistant-answer__content :deep(h4),
+.assistant-answer__content :deep(h5),
+.assistant-answer__content :deep(h6) {
   font-size: 15px;
 }
 
-.assistant-answer__content p {
+.assistant-answer__content :deep(p) {
   margin: 0 0 12px;
 }
 
-.assistant-answer__content ul,
-.assistant-answer__content ol {
+.assistant-answer__content :deep(ul),
+.assistant-answer__content :deep(ol) {
   display: grid;
   gap: 7px;
   margin: 10px 0 14px;
   padding-left: 22px;
 }
 
-.assistant-answer__content li::marker {
+.assistant-answer__content :deep(li)::marker {
   color: #3d84bf;
 }
 
-.assistant-answer__content blockquote {
+.assistant-answer__content :deep(blockquote) {
   margin: 14px 0;
   padding: 9px 14px;
   border-left: 3px solid #84acd0;
@@ -1913,7 +2690,7 @@ onBeforeUnmount(() => {
   color: #60788c;
 }
 
-.assistant-answer__content code {
+.assistant-answer__content :deep(code) {
   padding: 2px 5px;
   border-radius: 4px;
   background: #eef3f7;
@@ -1922,7 +2699,7 @@ onBeforeUnmount(() => {
   font-size: 0.92em;
 }
 
-.assistant-answer__content pre {
+.assistant-answer__content :deep(pre) {
   overflow-x: auto;
   margin: 14px 0;
   padding: 13px 15px;
@@ -1930,33 +2707,64 @@ onBeforeUnmount(() => {
   background: #f1f5f8;
 }
 
-.assistant-answer__content pre code {
+.assistant-answer__content :deep(pre code) {
   padding: 0;
   background: transparent;
 }
 
-.assistant-answer__content a {
+.assistant-answer__content :deep(a) {
   color: #176fc5;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-.assistant-answer__content table {
-  width: 100%;
+.assistant-answer__content :deep(.assistant-table-scroll) {
+  max-width: 100%;
+  overflow-x: auto;
   margin: 14px 0;
-  border-collapse: collapse;
+  padding-bottom: 2px;
+  scrollbar-color: #b8c9d8 transparent;
+  scrollbar-width: thin;
 }
 
-.assistant-answer__content th,
-.assistant-answer__content td {
+.assistant-answer__content :deep(.assistant-table-scroll:focus-visible) {
+  border-radius: 4px;
+  outline: 2px solid #6ba2d1;
+  outline-offset: 2px;
+}
+
+.assistant-answer__content :deep(table) {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.assistant-answer__content :deep(th),
+.assistant-answer__content :deep(td) {
   padding: 8px 10px;
   border: 1px solid #dce6ee;
   text-align: left;
+  vertical-align: top;
 }
 
-.assistant-answer__content th {
+.assistant-answer__content :deep(th) {
   background: #f3f7fa;
   color: #294b66;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.assistant-answer__content :deep(th[align='right']),
+.assistant-answer__content :deep(td[align='right']) {
+  text-align: right;
+}
+
+.assistant-answer__content :deep(th[align='center']),
+.assistant-answer__content :deep(td[align='center']) {
+  text-align: center;
 }
 
 .assistant-citations h4 {
@@ -2033,18 +2841,25 @@ onBeforeUnmount(() => {
 }
 
 .assistant-compose {
-  padding: 12px 36px 18px;
+  padding:
+    8px
+    calc(var(--assistant-column-gutter) + var(--assistant-scrollbar-width))
+    12px
+    var(--assistant-column-gutter);
   background: #fff;
 }
 
 .assistant-compose__box {
-  padding: 13px 14px 11px;
+  width: min(100%, var(--assistant-column-max));
+  margin: 0 auto;
+  padding: 9px 12px 7px;
   border: 1px solid #ccdaea;
-  border-radius: 11px;
+  border-radius: 16px;
   background: #fff;
   transition:
     border-color 150ms ease,
-    box-shadow 150ms ease;
+    box-shadow 150ms ease,
+    width 180ms ease;
 }
 
 .assistant-compose__box:focus-within {
@@ -2058,7 +2873,10 @@ onBeforeUnmount(() => {
 
 .assistant-compose textarea {
   width: 100%;
-  min-height: 65px;
+  height: 48px;
+  min-height: 48px;
+  max-height: 132px;
+  overflow-y: hidden;
   resize: none;
   padding: 2px 4px;
   border: 0;
@@ -2114,7 +2932,8 @@ onBeforeUnmount(() => {
 
 .assistant-compose > small {
   display: block;
-  margin-top: 11px;
+  width: min(100%, var(--assistant-column-max));
+  margin: 7px auto 0;
   color: #8b9aa9;
   font-size: 12px;
   text-align: center;
@@ -2156,211 +2975,21 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 1024px) {
-  .assistant-mask {
-    padding: 16px;
+@media (min-width: 1025px) {
+  .assistant-window--sidebar-collapsed {
+    grid-template-columns: 0 minmax(0, 1fr);
   }
 
-  .assistant-window {
-    width: calc(100vw - 32px);
-    height: calc(100dvh - 32px);
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .assistant-sidebar {
-    position: absolute;
-    z-index: 4;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: min(280px, 84vw);
-    border-right: 1px solid #e4eaf0;
-    box-shadow: 14px 0 30px rgb(18 48 75 / 14%);
-    transform: translateX(-105%);
-    transition: transform 180ms ease;
-  }
-
-  .assistant-sidebar--open {
-    transform: translateX(0);
-  }
-
-  .assistant-history-scrim {
-    position: absolute;
-    z-index: 3;
-    inset: 0;
-    display: block;
-    background: rgb(26 48 68 / 18%);
-  }
-
-  .assistant-history-toggle {
-    display: grid;
-  }
-
-  .assistant-content {
-    padding-right: 30px;
-    padding-left: 30px;
-  }
-
-  .assistant-compose {
-    padding-right: 24px;
-    padding-left: 24px;
-  }
-}
-
-@media (max-width: 700px) {
-  .assistant-content {
-    padding: 24px 20px 26px;
-  }
-
-  .assistant-main__header {
-    min-height: 70px;
-    padding: 13px 16px;
-  }
-
-  .assistant-main__title h2 {
-    font-size: 14px;
-  }
-
-  .assistant-main__title p {
-    max-width: 52vw;
-  }
-
-  .assistant-welcome {
-    margin-top: 18px;
-  }
-
-  .assistant-welcome h3 {
-    font-size: 24px;
-  }
-
-  .assistant-prompts {
-    gap: 10px;
-  }
-
-  .assistant-prompt {
-    grid-template-columns: 24px minmax(0, 1fr);
-    gap: 8px;
-    min-height: 86px;
-    padding: 14px 28px 14px 13px;
-  }
-
-  .assistant-prompt__copy > span {
-    font-size: 12px;
-  }
-
-  .assistant-user-message__body p {
-    font-size: 13px;
-  }
-
-  .assistant-answer {
-    gap: 10px;
-    padding-right: 38px;
-  }
-
-  .assistant-answer__identity {
-    width: 28px;
-  }
-
-  .assistant-answer__avatar {
-    width: 28px;
-    height: 28px;
-  }
-
-  .assistant-answer__avatar svg {
-    width: 20px;
-    height: 20px;
-  }
-
-  .assistant-answer__content h1 {
-    font-size: 21px;
-  }
-
-  .assistant-answer__content h2 {
-    font-size: 19px;
-  }
-
-  .assistant-compose {
-    padding: 10px 16px 13px;
-  }
-
-  .assistant-compose textarea {
-    min-height: 54px;
-  }
-
-  .assistant-compose > small {
-    margin-top: 7px;
-  }
-}
-
-@media (max-width: 640px) {
-  .assistant-mask {
-    padding: 0;
-  }
-
-  .assistant-window {
-    width: 100vw;
-    height: 100dvh;
-    max-height: none;
-    border: 0;
-    border-radius: 0;
-  }
-
-  .assistant-main__header {
-    padding-top: max(13px, env(safe-area-inset-top));
-  }
-
-  .assistant-prompts {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .assistant-welcome {
-    margin-top: 6px;
-  }
-
-  .assistant-welcome__icon {
-    width: 56px;
-    height: 56px;
-    border-radius: 16px;
-  }
-
-  .assistant-welcome__icon svg {
-    width: 31px;
-    height: 31px;
-  }
-
-  .assistant-welcome h3 {
-    margin-top: 20px;
-    font-size: 23px;
-  }
-
-  .assistant-prompts {
-    margin-top: 24px;
-  }
-
-  .assistant-compose {
-    padding-bottom: max(13px, env(safe-area-inset-bottom));
-  }
-
-  .assistant-conversation {
-    padding-bottom: 2px;
-  }
-
-  .assistant-user-message {
-    gap: 9px;
-    margin-bottom: 23px;
-  }
-
-  .assistant-user-message__body {
-    max-width: 82%;
-  }
-
-  .assistant-user-message__avatar {
-    width: 29px;
-    height: 29px;
-  }
-
-  .assistant-citations li {
-    padding: 11px;
+  .assistant-window--sidebar-collapsed .assistant-sidebar {
+    border-right-width: 0;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-10px);
+    visibility: hidden;
+    transition:
+      opacity 160ms ease,
+      transform 160ms ease,
+      visibility 0s linear 160ms;
   }
 }
 
@@ -2403,7 +3032,11 @@ onBeforeUnmount(() => {
   .assistant-window,
   .assistant-sidebar,
   .assistant-prompt,
-  .assistant-compose__box {
+  .assistant-compose__box,
+  .assistant-user-message__actions,
+  .assistant-answer__actions,
+  .assistant-cancelled__actions,
+  .assistant-error__actions {
     transition: none;
   }
 

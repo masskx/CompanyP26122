@@ -1,4 +1,4 @@
-// Package main starts the MES main-server HTTP gateway.
+// Package main starts the AI assistant gateway HTTP server.
 package main
 
 import (
@@ -18,7 +18,7 @@ const serviceVersion = "0.1.0"
 
 func main() {
 	if err := run(); err != nil {
-		slog.Error("main server stopped with an error", "error", err)
+		slog.Error("ai server stopped with an error", "error", err)
 		os.Exit(1)
 	}
 }
@@ -39,7 +39,11 @@ func run() error {
 	logger := newLogger(cfg)
 	slog.SetDefault(logger)
 
-	handler := newServer(cfg, logger).handler()
+	application := newServer(cfg, logger)
+	handler := application.handler()
+	maintenanceContext, stopMaintenance := context.WithCancel(context.Background())
+	defer stopMaintenance()
+	application.maintenance.Start(maintenanceContext)
 
 	server := &http.Server{
 		Addr:              cfg.Addr,
@@ -66,6 +70,8 @@ func run() error {
 
 	select {
 	case err := <-serverErrors:
+		stopMaintenance()
+		application.maintenance.Wait()
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
@@ -73,6 +79,7 @@ func run() error {
 
 	case received := <-signals:
 		logger.Info("shutdown signal received", "signal", received.String())
+		stopMaintenance()
 
 		ctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
@@ -85,6 +92,7 @@ func run() error {
 		if err := <-serverErrors; err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("serve HTTP during shutdown: %w", err)
 		}
+		application.maintenance.Wait()
 
 		logger.Info("http server stopped")
 		return nil
@@ -101,5 +109,5 @@ func newLogger(cfg config) *slog.Logger {
 		handler = slog.NewTextHandler(os.Stdout, options)
 	}
 
-	return slog.New(handler).With("service", "main-server")
+	return slog.New(handler).With("service", "ai-server")
 }

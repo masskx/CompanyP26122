@@ -25,6 +25,7 @@ type server struct {
 	computeKey          string
 	client              *http.Client
 	timeout             time.Duration
+	maintenance         *maintenanceService
 }
 
 type errorResponse struct {
@@ -46,6 +47,7 @@ func newServer(cfg config, logger *slog.Logger) *server {
 		computeKey:          cfg.ComputeAPIKey,
 		client:              &http.Client{},
 		timeout:             cfg.ComputeTimeout,
+		maintenance:         newMaintenanceService(cfg, logger),
 	}
 }
 
@@ -58,12 +60,14 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/assistant/chat", s.handleAssistantChat)
 	mux.HandleFunc("/api/v1/assistant/chat", methodNotAllowed("POST"))
 	s.registerAssistantSessionRoutes(mux)
+	s.registerMaintenanceRoutes(mux)
 	mux.HandleFunc("/", s.handleNotFound)
 
 	var handler http.Handler = mux
 	handler = s.withAccessLog(handler)
 	handler = s.withRecovery(handler)
 	handler = s.withRequestID(handler)
+	handler = s.withCORS(handler)
 	return handler
 }
 
@@ -100,7 +104,7 @@ func (s *server) handleReadiness(w http.ResponseWriter, _ *http.Request) {
 
 func (s *server) handleInfo(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{
-		"name":        "main-server",
+		"name":        "ai-server",
 		"version":     s.version,
 		"environment": s.environment,
 		"time":        time.Now().UTC().Format(time.RFC3339Nano),
@@ -227,4 +231,41 @@ func newRequestID() string {
 		return hex.EncodeToString(randomBytes[:])
 	}
 	return fmt.Sprintf("%d", time.Now().UnixNano())
+}
+
+// corsDefaultAllowHeaders lists the request headers that a cross-origin browser
+// request may carry when its preflight does not declare a header list.
+const corsDefaultAllowHeaders = "Accept, Authorization, Content-Type, X-Api-Key, X-Request-Id"
+
+// withCORS answers browser preflight requests and echoes the calling origin so
+// that the frontend can reach this service from another host or port.
+func (s *server) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		header := w.Header()
+		header.Set("Access-Control-Allow-Origin", origin)
+		header.Add("Vary", "Origin")
+
+		if r.Method != http.MethodOptions {
+			header.Set("Access-Control-Expose-Headers", requestIDHeader)
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		allowHeaders := strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers"))
+		if allowHeaders == "" {
+			allowHeaders = corsDefaultAllowHeaders
+		}
+
+		header.Set("Access-Control-Allow-Methods",
+			"GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+		header.Set("Access-Control-Allow-Headers", allowHeaders)
+		header.Set("Access-Control-Max-Age", "600")
+		w.WriteHeader(http.StatusNoContent)
+	})
 }

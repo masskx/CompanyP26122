@@ -13,10 +13,12 @@ build/
 .ruff_cache/
 .ipynb_checkpoints/
 artifacts/
-.archive/
+.archify/
 
 # 前端依赖
 node_modules/
+release/
+release-*/
 
 # 模型权重 / 大文件
 models/
@@ -38,6 +40,9 @@ outputs/
 .env
 .env.*
 !frontend/.env.example
+!frontend/.env.production
+!frontend/.env.development
+!frontend/.env.development-remote
 *.pem
 *.key
 
@@ -47,6 +52,16 @@ outputs/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Go
+ai_server/bin/
+ai_server/ai-server
+ai_server/ai-server.exe
+ai_server/var/
+ai_server/coverage.out
+ai_server/config.json
+ai_server/config.*.json
+!ai_server/config.example.json
 
 # Claude Code 本地配置
 .claude/settings.local.json

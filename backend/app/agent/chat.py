@@ -5,7 +5,7 @@ increasing `seq`):
     session   {session_id, user_message_id}
     stage     {stage, label, workflow?}     progress: intent / data / knowledge / generating
     tool      {name, args}                  the general agent called a tool
-    result    {type, ...}                   structured result of a workflow (e.g. report download)
+    result    {type, ...}                   structured result of a workflow
     delta     {text}                        answer text as it is generated
     citation  {ref, kind, title, ...}       a source the answer cites
     done      {message: <stored assistant message>, workflow}
@@ -22,7 +22,6 @@ from collections.abc import AsyncIterator
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langgraph.graph.state import CompiledStateGraph
 
-from app.agent.reports import ReportStore
 from app.agent.tools import TurnContext
 from app.config import Settings
 from app.db.chat_store import ChatStore, Message, NewMessage, Session
@@ -45,7 +44,7 @@ class ChatError(Exception):
 class ChatService:
     def __init__(self, store: ChatStore, graph: CompiledStateGraph | None,
                  stations: StationService, maintenance: MaintenanceService,
-                 work_orders: WorkOrderStore, reports: ReportStore, settings: Settings,
+                 work_orders: WorkOrderStore, settings: Settings,
                  retriever: Retriever | None, *, model: str | None,
                  history_messages: int = 20, max_input_chars: int = 4000,
                  max_tool_rounds: int = 4) -> None:
@@ -54,7 +53,6 @@ class ChatService:
         self.stations = stations
         self.maintenance = maintenance
         self.work_orders = work_orders
-        self.reports = reports
         self.settings = settings
         self.retriever = retriever
         self.model = model
@@ -86,7 +84,7 @@ class ChatService:
                      ) -> AsyncIterator[tuple[str, dict]]:
         assert self.graph is not None
         ctx = TurnContext(stations=self.stations, maintenance=self.maintenance,
-                          work_orders=self.work_orders, reports=self.reports,
+                          work_orders=self.work_orders,
                           settings=self.settings, retriever=self.retriever, user_id=user_id,
                           session_id=session.session_id)
         inputs = {"messages": [*[HumanMessage(m.content) if m.role == "user"

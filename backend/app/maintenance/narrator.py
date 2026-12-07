@@ -23,10 +23,22 @@ SYSTEM = """你是核电站固定监测站的预测性维护解释助手。你�
 要求：
 1. 只根据给定事实写一段简短的综合判断（explanation），说明判断依据和优先处理方向。
 2. 健康等级用 health_level_label 的中文表述，不得改变健康等级，不得新增事实中没有的数值、时间、日期、设备或原因；数值可保留更少位小数。
-3. 在 candidate_actions 中选择一个最应优先执行的动作，填写其 action_code 作为 primary_action；不得编造或改写动作。
-4. 不写设备操作或控制指令；结论仅供授权人员人工核查。
-5. 使用简洁、专业的中文，explanation 不超过 {max_chars} 个字符。
-6. 只输出一个 JSON 对象：{{"explanation": "...", "primary_action": "..."}}"""
+3. 事件持续时长只能使用 duration_minutes 的数值；不得自行换算、估算或写“约 X 分钟”。start/end 只能使用事实中的时间。
+4. 在 candidate_actions 中选择一个最应优先执行的动作，填写其 action_code 作为 primary_action；不得编造或改写动作。
+5. 不写设备操作或控制指令；结论仅供授权人员人工核查。
+6. 使用简洁、专业的中文，explanation 不超过 {max_chars} 个字符。
+7. 只输出一个 JSON 对象：{{"explanation": "...", "primary_action": "..."}}"""
+
+OFFLINE_SYSTEM = """这是设备离线或通信中断事件。只写：设备状态、start/end 给出的起止时间、duration_minutes 给出的持续分钟数，以及优先动作。
+不得写其他数字；不得估算、补齐或编造持续时长；不得猜测停电、网络或设备原因。其他要求同下。
+""" + SYSTEM
+
+# A second, deliberately qualitative retry: no digits at all, so an offline event can still
+# get an LLM explanation even when the model tries to invent a duration.
+OFFLINE_SAFE_SYSTEM = """这是设备离线或通信中断事件。
+只输出一段定性说明：说明设备当前处于离线或通信中断状态，建议核查通信、供电和采集链路，并选择一个优先动作。
+禁止出现任何数字、时间、日期、设备编号或持续时长；不要猜测具体原因。其他格式要求同下。
+""" + SYSTEM
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TIME = re.compile(r"(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)")
@@ -58,9 +70,13 @@ def supported(token: str, allowed: list[float]) -> bool:
     for v in allowed:
         if abs(v - value) <= 1e-9:
             return True
-        if _sig_digits(token) >= 2 and round(v, decimals) == value and \
-                (decimals > 0 or abs(v) >= 10):
-            return True
+        if round(v, decimals) == value and (decimals > 0 or abs(v) >= 10):
+            if _sig_digits(token) >= 2:
+                return True
+            # A one-significant-digit small value is acceptable only when it is a close
+            # rounding (e.g. 0.0898 -> 0.09), not a coarse guess (0.482 -> 0.5).
+            if decimals >= 2 and abs(v) > 0 and abs(value - v) <= abs(v) * 0.05:
+                return True
     return False
 
 
@@ -108,13 +124,13 @@ class Narrator:
         self.llm = llm.bind(response_format={"type": "json_object"}) if llm is not None else None
         self.max_chars, self.timeout = max_chars, timeout
 
-    async def narrate(self, evidence: dict, candidates: list[str]
-                      ) -> tuple[str, str, str | None]:
+    async def narrate(self, evidence: dict, candidates: list[str],
+                      system: str | None = None) -> tuple[str, str, str | None]:
         """(explanation, primary_action, error). Raises InvalidNarration when the model is
         unavailable or both attempts are invalid; the caller then uses the template."""
         if self.llm is None:
             raise InvalidNarration("未配置解释模型")
-        messages = [SystemMessage(SYSTEM.format(max_chars=self.max_chars)),
+        messages = [SystemMessage((system or SYSTEM).format(max_chars=self.max_chars)),
                     HumanMessage("规则事实：\n```json\n"
                                  + json.dumps(evidence, ensure_ascii=False, indent=1) + "\n```")]
         error = "未知错误"

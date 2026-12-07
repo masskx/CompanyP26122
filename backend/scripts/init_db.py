@@ -5,7 +5,7 @@
   python scripts/init_db.py                 # later runs: migrations + IoTDB series
   python scripts/init_db.py --only iotdb
 
-openGauss stores only conversations (sessions, messages, report records) and the copy of
+openGauss stores conversations (sessions, messages) and the copy of
 the main server's work orders. With --admin-dsn this creates the user / DBCOMPATIBILITY 'PG'
 database / schema from OPENGAUSS_DSN; then it applies app/db/migrations/*.sql
 (003 removes the tables of version 0.3: station_config, analysis_*).

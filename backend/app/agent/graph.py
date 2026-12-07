@@ -1,13 +1,13 @@
-"""The assistant as one LangGraph graph: a router in front of four preset workflows and the
+"""The assistant as one LangGraph graph: a router in front of three preset workflows and the
 free-conversation agent.
 
-    START -> route --monitoring_report / system_info / dose_assessment / maintenance_advice-->
+    START -> route --system_info / dose_assessment / maintenance_advice-->
                  <workflow node: parameters + data collected by code> -> narrate -> END
              route --general--> agent <-> tools (ReAct, knowledge + read-only tools) -> END
 
 Routing: explicit `workflow` from the request > keywords > model classification (with the
 recent conversation) > general. Nodes report progress with `stage` events and structured
-outputs (e.g. the report download) with `result` events (LangGraph custom stream).
+outputs with `result` events (LangGraph custom stream).
 """
 
 from datetime import UTC, datetime, timedelta
@@ -22,8 +22,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from app.agent import workflows as wf
-from app.agent.prompts import (NARRATE_PROMPTS, final_answer_prompt, narrate_system,
-                               system_prompt)
+from app.agent.prompts import NARRATE_PROMPTS, final_answer_prompt, narrate_system, system_prompt
 
 
 class AssistantState(MessagesState):
@@ -123,18 +122,6 @@ def build_graph(llm: BaseChatModel, tools: list[BaseTool], *, max_tool_rounds: i
             get_stream_writer()({"event": "result", **result})
         return {"facts": facts}
 
-    async def monitoring_report(state: AssistantState, config: RunnableConfig) -> dict:
-        ctx = config["configurable"]["ctx"]
-        _stage("data", "解析报表参数")
-        stations = await ctx.stations.stations.all()
-        p = wf.report_defaults(await params(state, config), stations, datetime.now(UTC),
-                               ctx.tz, ctx.settings.report_max_days)
-        _stage("data", "统计数据并生成 Excel")
-        facts, result = await wf.monitoring_report(ctx, p)
-        if result:
-            get_stream_writer()({"event": "result", **result})
-        return {"facts": facts}
-
     async def narrate(state: AssistantState, config: RunnableConfig) -> dict:
         _stage("generating", "生成回答")
         name = state["workflow"]
@@ -163,8 +150,7 @@ def build_graph(llm: BaseChatModel, tools: list[BaseTool], *, max_tool_rounds: i
     graph = StateGraph(AssistantState)
     graph.add_node("route", route)
     for name, fn in (("system_info", system_info), ("dose_assessment", dose_assessment),
-                     ("maintenance_advice", maintenance_advice),
-                     ("monitoring_report", monitoring_report)):
+                     ("maintenance_advice", maintenance_advice)):
         graph.add_node(name, fn)
         graph.add_edge(name, "narrate")
     graph.add_node("narrate", narrate)

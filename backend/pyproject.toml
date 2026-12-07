@@ -24,8 +24,6 @@ dependencies = [
     "apache-iotdb>=2.0",
     "pymilvus>=2.6,<2.7",
     "psycopg[binary,pool]>=3.2",
-    # Assistant reports (Excel)
-    "openpyxl>=3.1",
     # Time zones (ANALYSIS_TIMEZONE): Windows has no system zoneinfo database
     "tzdata>=2024.1; sys_platform == 'win32'",
 ]

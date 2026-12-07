@@ -29,6 +29,23 @@ the password in `.env` only.
   ingester restarts.
 - **Local development:** the Mosquitto container in `deploy/` allows anonymous clients.
 
+## Publication cadence and de-duplication
+
+The device samples every **60 s**, but the main server publishes the same snapshot on
+`ghmes/signal` every **3 s** until the next device sample. The ingester therefore de-duplicates
+before writing IoTDB (`INGEST_SAMPLE_INTERVAL_SECONDS=60`):
+
+- **Message level:** identical `topic + payload` is skipped; the statistics count `duplicates`.
+- **Series level:** at most one measurement per `(site, device, metric)` per 60 s bucket; skipped
+  repeats count `downsampled`.
+- Write failures are retried; the bucket state advances only after a successful write.
+- The MQTT watermark still follows the newest consumed `dataTime`, independent of how many
+  repeated snapshots are skipped.
+
+The same pipeline can be used in tests with a 3 s repeater:
+`python scripts/simulate.py --target mqtt --publish-interval 3` (a test broker, never the
+production feed).
+
 ## The signal message
 
 The payload is a JSON array with one **signal** per monitored object; all share the same
@@ -55,6 +72,8 @@ The sample has 24 signals: 17 stations of three kinds and 7 auxiliary sources.
 | `battery_voltage` | `<site>-BAT-01.battery_voltage` |
 | `cabin_door`, `cabin_temp`, `cabin_humidity` | `<site>-ENV-01.door`, `shelter_temp`, `shelter_humidity` |
 | `carbon_status`, `tritium_status` (AS01, AS03, BS02 only) | `carbon_sampler`, `tritium_sampler` (raw codes) |
+| `lat`, `lng` | `latitude`, `longitude` |
+| `aerosol_status`, `dust_status` (AS03, BS02) | `aerosol_status`, `dust_status` (raw vendor codes) |
 
 **高温堆 stations** — AS11–AS13, BS11–BS15. Their channels come from two devices:
 - **`gwd` (高温堆):**
@@ -84,6 +103,13 @@ rate" on `gwd` and `hnDCS`.
 
 **Status channels:** the channel's `status` text (e.g. `正常`, `二级报警`) is used first, then
 the numeric code.
+
+**How the batch uses them:** H1, H2, fault and offline detector statuses become events
+(`H1/H2/fault` in `detector.status`; offline in `detector.offline`). A communication fault
+(`comm=0`) with no offline status becomes `detector.communication_lost`. H1/H2/fault are
+immediate; offline/communication events require at least two consecutive samples by default
+(`EVENT_OFFLINE_MIN_SAMPLES=2`). `total_status` (`station_status`) is stored but is not a
+separate event. See [maintenance-batch.md](maintenance-batch.md#event-rules).
 
 **`commStatus`:**
 - **`通讯故障`** (or another `comm_fault` text): the values are placeholders, so they are not
@@ -150,7 +176,8 @@ The feed has no `source_sequence`, so the consumption watermark is the newest `d
 consumed, in epoch milliseconds. It never moves backwards: replays and late messages leave it
 unchanged. The heartbeat doesn't move it.
 
-The main server's `mqtt_watermark` in `POST /internal/v1/maintenance/analyses` can be either:
+The main server's `mqtt_watermark` in `POST /internal/v1/maintenance/analyses` or
+`POST /internal/v1/maintenance/batches` can be either:
 - the same epoch-ms number; or
 - an ISO time with a time zone, e.g. its `data_cutoff`.
 
@@ -169,8 +196,9 @@ The main server's `mqtt_watermark` in `POST /internal/v1/maintenance/analyses` c
    - Are they per sample, per hour or cumulative? The rain rule assumes mm per sample.
    - Can the tower's rainfall stand in for the six full stations, which have none?
 4. **Charging state and reference runtime for the full stations.** Two rules need them.
-5. **Timing.** Is `dataTime` the sampling time, and how often is `ghmes/signal` published? The
-   sampling interval is assumed to be 60 s.
+5. **Timing.** Confirmed: the device samples every **60 s**, while `ghmes/signal` republishes the
+   same snapshot every **3 s**. The ingester stores one sample per 60 s bucket and skips
+   identical message payloads.
 6. **Units of the weather tower and the station wind channels.** None are given.
 7. **`ghmes/device/%s`, `ghmes/alarm`, `ghmes/connection/changed`.** Samples would let them
    be used, e.g. alarms as an extra finding.

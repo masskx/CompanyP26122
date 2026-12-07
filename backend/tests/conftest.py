@@ -11,7 +11,6 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
-from app.agent.reports import MemoryReportStore
 from app.config import BASE_DIR, Settings
 from app.db.chat_store import MemoryChatStore
 from app.db.work_orders import MemoryWorkOrderStore
@@ -50,9 +49,9 @@ def anyio_backend():
 
 
 @pytest.fixture
-def settings(tmp_path) -> Settings:
+def settings() -> Settings:
     return Settings(_env_file=None, timeseries_backend="memory", stations_file=STATIONS,
-                    reports_dir=tmp_path / "reports", analysis_watermark_wait_seconds=0.3,
+                    analysis_watermark_wait_seconds=0.3,
                     analysis_watermark_poll_ms=50, assistant_intent_model=False)
 
 
@@ -172,8 +171,7 @@ def make_resources(settings, stations, store):
                                retriever=retriever, chat_store=chat_store or MemoryChatStore(),
                                stations=StationStore(
                                    stations, auxiliary=load_directory(STATIONS)[1]),
-                               work_orders=work_orders or MemoryWorkOrderStore(),
-                               reports=MemoryReportStore()), llm
+                               work_orders=work_orders or MemoryWorkOrderStore()), llm
 
     return make
 

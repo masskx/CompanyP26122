@@ -1,0 +1,23 @@
+{
+  "listen_addr": "127.0.0.1:8080",
+  "environment": "development",
+  "log_level": "info",
+  "shutdown_timeout": "10s",
+  "compute": {
+    "base_url": "http://172.30.15.194:8000",
+    "chat_path": "/api/v1/chat",
+    "timeout": "3m",
+    "api_key": ""
+  },
+  "maintenance": {
+    "work_orders_file": "var/maintenance/work-orders.json",
+    "request_timeout": "10m",
+    "import_batch_ids": [],
+    "scheduler": {
+      "enabled": true,
+      "scan_time": "00:10",
+      "timezone": "Asia/Shanghai",
+      "stale_after": "26h"
+    }
+  }
+}

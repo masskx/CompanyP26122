@@ -6,6 +6,7 @@ import type {
   DetectorTrend,
   TimeSeriesPoint,
 } from '../types'
+import { formatDateTime } from '../utils'
 import EChart from './EChart.vue'
 
 const props = defineProps<{
@@ -45,13 +46,30 @@ const activePeriodMeta = computed(
     periods.find((period) => period.key === activePeriod.value) ?? periods[0],
 )
 
+const activeWindowLabel = computed(() => {
+  const points = activeData.value.doseRate
+  if (points.length === 0) {
+    return '当前窗口无数据'
+  }
+  return `${formatDateTime(points[0]!.time)} — ${formatDateTime(points.at(-1)!.time)}`
+})
+
+const periodPointCounts = computed(() =>
+  Object.fromEntries(
+    periods.map((period) => [
+      period.key,
+      props.trend[period.key].doseRate.length,
+    ]),
+  ) as Record<DetectorTrendPeriod, number>,
+)
+
 const timeLabels = computed(() =>
   Array.from(
     new Set([
       ...activeData.value.doseRate.map((point) => point.time),
-      ...activeData.value.rainfall.map((point) => point.time),
+      ...activeData.value.incident.map((point) => point.time),
     ]),
-  ),
+  ).sort((left, right) => new Date(left).getTime() - new Date(right).getTime()),
 )
 
 function alignSeries(points: TimeSeriesPoint[]) {
@@ -72,9 +90,26 @@ const doseRateMissing = computed(() =>
   missingCount(activeData.value.doseRate),
 )
 
-const rainfallMissing = computed(() =>
-  missingCount(activeData.value.rainfall),
-)
+const hasData = computed(() => activeData.value.doseRate.length > 0)
+
+const doseRange = computed(() => {
+  const values = activeData.value.doseRate
+    .map((point) => point.value)
+    .filter((value): value is number => value !== null)
+  if (values.length === 0) {
+    return { min: 0, max: 1 }
+  }
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const padding = Math.max(
+    (max - min) * 0.15,
+    Math.max(Math.abs(max), 1) * 0.05,
+  )
+  return {
+    min: Math.max(0, min - padding),
+    max: max + padding,
+  }
+})
 
 const sampleSummary = computed(() => {
   const total = timeLabels.value.length
@@ -82,7 +117,6 @@ const sampleSummary = computed(() => {
   return {
     total,
     doseValid: total - doseRateMissing.value,
-    rainfallValid: total - rainfallMissing.value,
   }
 })
 
@@ -110,13 +144,21 @@ function movePeriod(offset: number, event: KeyboardEvent) {
   })
 }
 
+function formatAxisTime(value: string) {
+  return formatDateTime(value).slice(5, 16)
+}
+
 const chartOption = computed<EChartsCoreOption>(() => ({
   animationDuration: 420,
-  color: ['#1976c9', '#86bfe8'],
+  color: ['#1976c9', '#d15b53'],
   tooltip: {
     trigger: 'axis',
     axisPointer: {
       type: 'line',
+      label: {
+        formatter: ({ value }: { value: unknown }) =>
+          formatAxisTime(String(value)),
+      },
     },
     backgroundColor: 'rgba(255, 255, 255, 0.98)',
     borderColor: '#d8e4ee',
@@ -137,9 +179,9 @@ const chartOption = computed<EChartsCoreOption>(() => ({
     },
   },
   grid: {
-    top: 48,
+    top: 38,
     right: 54,
-    bottom: 30,
+    bottom: 26,
     left: 54,
   },
   xAxis: {
@@ -157,15 +199,15 @@ const chartOption = computed<EChartsCoreOption>(() => ({
     axisLabel: {
       color: '#8499aa',
       fontSize: 11,
+      formatter: (value: string) => formatAxisTime(value),
     },
   },
   yAxis: [
     {
       type: 'value',
       name: 'μGy/h',
-      min: 0.035,
-      max: 0.1,
-      interval: 0.01,
+      min: doseRange.value.min,
+      max: doseRange.value.max,
       nameTextStyle: {
         color: '#8a9dab',
         fontSize: 11,
@@ -180,26 +222,6 @@ const chartOption = computed<EChartsCoreOption>(() => ({
         lineStyle: {
           color: '#edf2f6',
         },
-      },
-    },
-    {
-      type: 'value',
-      name: 'mm',
-      min: 0,
-      max: 3,
-      interval: 0.5,
-      nameTextStyle: {
-        color: '#8a9dab',
-        fontSize: 11,
-        padding: [0, -12, 0, 0],
-      },
-      axisLabel: {
-        color: '#8499aa',
-        fontSize: 11,
-        formatter: (value: number) => value.toFixed(1),
-      },
-      splitLine: {
-        show: false,
       },
     },
   ],
@@ -220,13 +242,16 @@ const chartOption = computed<EChartsCoreOption>(() => ({
       },
     },
     {
-      name: '雨量',
-      type: 'bar',
-      yAxisIndex: 1,
-      data: alignSeries(activeData.value.rainfall),
-      barWidth: 10,
+      name: '异常区间',
+      type: 'scatter',
+      yAxisIndex: 0,
+      data: alignSeries(activeData.value.incident),
+      symbol: 'circle',
+      symbolSize: 11,
       itemStyle: {
-        borderRadius: [3, 3, 0, 0],
+        color: '#d15b53',
+        borderColor: '#fff',
+        borderWidth: 2,
       },
     },
   ],
@@ -237,8 +262,10 @@ const chartOption = computed<EChartsCoreOption>(() => ({
   <section class="data-panel" aria-labelledby="detector-data-title">
     <header class="data-panel__heading">
       <div>
-        <h3 id="detector-data-title">电离室 · 剂量率与雨量</h3>
+        <h3 id="detector-data-title">电离室 · 剂量率与异常区间</h3>
+        <small>每个事件固定展示一个完整 24 小时窗口</small>
       </div>
+      <span>{{ activeWindowLabel }}</span>
     </header>
 
     <div class="period-controls">
@@ -261,7 +288,8 @@ const chartOption = computed<EChartsCoreOption>(() => ({
           @keydown.left.prevent="movePeriod(-1, $event)"
           @keydown.right.prevent="movePeriod(1, $event)"
         >
-          {{ period.label }}
+          <span>{{ period.label }}</span>
+          <small>{{ periodPointCounts[period.key] }} 点</small>
         </button>
       </div>
     </div>
@@ -272,11 +300,16 @@ const chartOption = computed<EChartsCoreOption>(() => ({
       role="tabpanel"
       :aria-labelledby="`detector-period-${activePeriod}`"
     >
-      <EChart
-        :option="chartOption"
-        :label="`${activePeriodMeta.label}剂量率散点图与降雨量柱状图`"
-        height="240px"
-      />
+      <div v-if="hasData" class="chart-stage">
+        <EChart
+          :option="chartOption"
+          :label="`${activePeriodMeta.label}剂量率散点图`"
+          height="100%"
+        />
+      </div>
+      <div v-else class="chart-stage chart-stage--empty">
+        当前时段没有可用的剂量率数据
+      </div>
 
       <div class="sampling-summary" aria-live="polite">
         <span>时段采样点 {{ sampleSummary.total }} 个</span>
@@ -284,12 +317,6 @@ const chartOption = computed<EChartsCoreOption>(() => ({
           剂量率有效 {{ sampleSummary.doseValid }} 个
           <template v-if="doseRateMissing > 0">
             · 缺测 {{ doseRateMissing }} 个
-          </template>
-        </span>
-        <span :data-missing="rainfallMissing > 0">
-          雨量有效 {{ sampleSummary.rainfallValid }} 个
-          <template v-if="rainfallMissing > 0">
-            · 缺测 {{ rainfallMissing }} 个
           </template>
         </span>
       </div>
@@ -303,8 +330,10 @@ const chartOption = computed<EChartsCoreOption>(() => ({
   display: flex;
   height: 100%;
   min-width: 0;
+  min-height: 0;
   flex-direction: column;
-  padding: 16px;
+  gap: 7px;
+  padding: 14px;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-panel);
   background: #fff;
@@ -319,18 +348,31 @@ const chartOption = computed<EChartsCoreOption>(() => ({
 }
 
 .data-panel__heading h3 {
-  margin: 0 0 5px;
+  margin: 0;
   color: #244b69;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 650;
   line-height: 1.45;
+}
+
+.data-panel__heading small {
+  display: block;
+  margin-top: 2px;
+  color: #718596;
+  font-size: 10.5px;
+}
+
+.data-panel__heading > span {
+  color: #718596;
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 
 .period-controls {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-top: 12px;
+  margin-top: 0;
 }
 
 .period-panel {
@@ -338,6 +380,23 @@ const chartOption = computed<EChartsCoreOption>(() => ({
   min-height: 0;
   flex: 1;
   flex-direction: column;
+  gap: 7px;
+}
+
+.chart-stage {
+  position: relative;
+  min-height: 150px;
+  flex: 1;
+}
+
+.chart-stage--empty {
+  display: grid;
+  place-items: center;
+  border: 1px dashed #d7e3ec;
+  border-radius: 10px;
+  background: #f8fbfd;
+  color: #6b8092;
+  font-size: 13px;
 }
 
 .period-switch {
@@ -350,7 +409,10 @@ const chartOption = computed<EChartsCoreOption>(() => ({
 }
 
 .period-switch button {
-  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
   padding: 0 13px;
   border: 0;
   border-radius: 6px;
@@ -358,6 +420,11 @@ const chartOption = computed<EChartsCoreOption>(() => ({
   color: #526c80;
   font-size: 12px;
   white-space: nowrap;
+}
+
+.period-switch button small {
+  color: #8195a5;
+  font-size: 10px;
 }
 
 .period-switch button:hover {
@@ -380,11 +447,11 @@ const chartOption = computed<EChartsCoreOption>(() => ({
 }
 
 .sampling-summary span {
-  padding: 4px 8px;
+  padding: 3px 8px;
   border-radius: 999px;
   background: #f2f6f9;
   color: #5f7487;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.4;
 }
 
@@ -407,7 +474,7 @@ const chartOption = computed<EChartsCoreOption>(() => ({
     align-items: flex-start;
     flex-direction: column;
     gap: 9px;
-    margin-top: 14px;
+    margin-top: 2px;
   }
 
   .period-switch {

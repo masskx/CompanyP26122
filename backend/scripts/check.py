@@ -186,17 +186,11 @@ def api(base: str, s) -> None:
         skip("chat (LLM_PROVIDER=none)")
         return
     for workflow, question in (("system_info", "请汇总全网站点运行状态"),
-                               ("maintenance_advice", "逐站分析设备健康，给出维修建议与优先级"),
-                               ("monitoring_report", "生成全部站点昨天的剂量率日报表")):
+                               ("maintenance_advice", "逐站分析设备健康，给出维修建议与优先级")):
         r = c.post("/chat", json={"message": question, "stream": False})
         if check(r.status_code == 200 and r.json().get("workflow") == workflow,
                  f"workflow {workflow} -> {r.status_code} {r.json().get('workflow')}"):
             print(f"         answer: {r.json()['message']['content'][:160]!r}")
-            for res in r.json().get("results", []):
-                if res.get("type") == "report":
-                    d = c.get(res["download_url"].removeprefix("/api/v1"))
-                    check(d.status_code == 200 and d.content[:2] == b"PK",
-                          f"report download {res['file_name']} ({len(d.content)} bytes)")
     r = c.post("/chat", json={"message": "AS01 现在的剂量率和设备状态如何？",
                               "stream": False})
     if check(r.status_code == 200, f"chat (data question) -> {r.status_code}"):

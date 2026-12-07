@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # ---- stations ----------------------------------------------------------------------
     # Station directory snapshot (thresholds, equipment; simulation profiles for the simulator).
     stations_file: Path = BASE_DIR / "data" / "stations.json"
-    # Local time zone used for "today / last month / last year" in reports and assessments.
+    # Local time zone used for "today / last month / last year" in assessments.
     analysis_timezone: str = "Asia/Shanghai"
 
     # ---- Apache IoTDB ------------------------------------------------------------------
@@ -155,15 +155,16 @@ class Settings(BaseSettings):
     analysis_history_lookback_days: int = Field(default=90, ge=0)
     # Precomputed daily batches: adjacent abnormal intervals closer than this become one event.
     event_merge_gap_seconds: int = Field(default=600, ge=0)
+    # H1/H2/fault are immediate; a one-sample offline/comm blip is usually a transport
+    # artifact. Require this many consecutive samples for offline/communication events.
+    event_offline_min_samples: int = Field(default=2, ge=1)
     maintenance_batch_retention_days: int = Field(default=30, ge=1)
     maintenance_batch_max_events: int = Field(default=1000, ge=1)
 
-    # ---- Assistant workflows and reports -----------------------------------------------
+    # ---- Assistant workflows ------------------------------------------------------------
     # Messages without an explicit workflow or keyword are classified by the model
     # (one short call); False = such messages go straight to the general agent.
     assistant_intent_model: bool = True
-    reports_dir: Path = BASE_DIR / "var" / "reports"   # generated Excel files
-    report_max_days: int = Field(default=92, ge=1)
     sse_heartbeat_seconds: float = Field(default=15, gt=0)
 
     @model_validator(mode="after")

@@ -42,6 +42,15 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.ComputeAPIKey != "" {
 		t.Errorf("ComputeAPIKey = %q, want empty", cfg.ComputeAPIKey)
 	}
+	if cfg.ComputeBaseURL.String() != "https://compute.example.test:9443" {
+		t.Errorf("ComputeBaseURL = %q, want base URL", cfg.ComputeBaseURL)
+	}
+	if cfg.Maintenance.WorkOrdersFile != defaultMaintenanceWorkOrders {
+		t.Errorf("WorkOrdersFile = %q, want %q", cfg.Maintenance.WorkOrdersFile, defaultMaintenanceWorkOrders)
+	}
+	if cfg.Maintenance.RequestTimeout != 10*time.Minute {
+		t.Errorf("Maintenance RequestTimeout = %v, want 10m", cfg.Maintenance.RequestTimeout)
+	}
 }
 
 func TestLoadConfigOverrides(t *testing.T) {
@@ -55,6 +64,11 @@ func TestLoadConfigOverrides(t *testing.T) {
 			"chat_path":"/internal/v1/assistant/chat",
 			"timeout":"45s",
 			"api_key":" test-key "
+		},
+		"maintenance":{
+			"work_orders_file":"var/test/work-orders.json",
+			"request_timeout":"7m",
+			"scheduler":{"enabled":true,"scan_time":"01:35"}
 		}
 	}`)
 
@@ -82,10 +96,19 @@ func TestLoadConfigOverrides(t *testing.T) {
 	if cfg.ComputeAPIKey != "test-key" {
 		t.Errorf("ComputeAPIKey = %q, want test-key", cfg.ComputeAPIKey)
 	}
+	if cfg.Maintenance.WorkOrdersFile != "var/test/work-orders.json" {
+		t.Errorf("WorkOrdersFile = %q", cfg.Maintenance.WorkOrdersFile)
+	}
+	if cfg.Maintenance.RequestTimeout != 7*time.Minute {
+		t.Errorf("Maintenance RequestTimeout = %v, want 7m", cfg.Maintenance.RequestTimeout)
+	}
+	if !cfg.Maintenance.Scheduler.Enabled {
+		t.Error("maintenance scheduler should be enabled")
+	}
 }
 
 func TestLoadConfigDoesNotReadEnvironment(t *testing.T) {
-	t.Setenv("MAIN_SERVER_ADDR", "0.0.0.0:9999")
+	t.Setenv("AI_SERVER_ADDR", "0.0.0.0:9999")
 	t.Setenv("COMPUTE_SERVICE_BASE_URL", "http://environment.invalid")
 
 	cfg := loadConfigFromJSON(t, `{"compute":{"base_url":"http://127.0.0.1:8000"}}`)
@@ -286,8 +309,8 @@ func TestGetEndpoints(t *testing.T) {
 			path: "/api/v1/system/info",
 			checkBody: func(t *testing.T, body map[string]any) {
 				t.Helper()
-				if body["name"] != "main-server" {
-					t.Errorf("name = %v, want main-server", body["name"])
+				if body["name"] != "ai-server" {
+					t.Errorf("name = %v, want ai-server", body["name"])
 				}
 				if body["version"] != serviceVersion {
 					t.Errorf("version = %v, want %s", body["version"], serviceVersion)
@@ -411,9 +434,20 @@ func testConfig(t *testing.T) config {
 		Environment:         "development",
 		LogLevel:            slog.LevelDebug,
 		ShutdownTimeout:     time.Second,
+		ComputeBaseURL:      mustParseURL(t, "http://127.0.0.1:1"),
 		ComputeURL:          computeURL,
 		ComputeAssistantURL: mustParseURL(t, "http://127.0.0.1:1/api/v1"),
 		ComputeTimeout:      time.Second,
+		Maintenance: maintenanceConfig{
+			WorkOrdersFile: filepath.Join(t.TempDir(), "maintenance-work-orders.json"),
+			RequestTimeout: time.Second,
+			Scheduler: maintenanceSchedulerConfig{
+				Enabled:    false,
+				ScanTime:   defaultMaintenanceScanTime,
+				Timezone:   mustLocation(t, defaultMaintenanceTimezone),
+				StaleAfter: 26 * time.Hour,
+			},
+		},
 	}
 }
 
@@ -424,6 +458,15 @@ func mustParseURL(t *testing.T, value string) *url.URL {
 		t.Fatalf("parse URL %q: %v", value, err)
 	}
 	return parsed
+}
+
+func mustLocation(t *testing.T, value string) *time.Location {
+	t.Helper()
+	location, err := time.LoadLocation(value)
+	if err != nil {
+		t.Fatalf("load location %q: %v", value, err)
+	}
+	return location
 }
 
 func discardLogger() *slog.Logger {
@@ -463,5 +506,70 @@ func assertErrorCode(t *testing.T, recorder *httptest.ResponseRecorder, expected
 	}
 	if body.Code != expected {
 		t.Errorf("code = %q, want %q", body.Code, expected)
+	}
+}
+
+func TestCORSPreflight(t *testing.T) {
+	handler := newTestHandler(t)
+
+	request := httptest.NewRequest(http.MethodOptions, "/api/v1/assistant/chat", nil)
+	request.Header.Set("Origin", "http://172.16.103.16:5173")
+	request.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	request.Header.Set("Access-Control-Request-Headers", "content-type,x-request-id")
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNoContent)
+	}
+	if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "http://172.16.103.16:5173" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want echoed origin", got)
+	}
+	if got := recorder.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(got, http.MethodPost) {
+		t.Errorf("Access-Control-Allow-Methods = %q, want POST", got)
+	}
+	if got := recorder.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(strings.ToLower(got), "x-request-id") {
+		t.Errorf("Access-Control-Allow-Headers = %q, want echoed requested headers", got)
+	}
+	if got := recorder.Header().Get("Access-Control-Max-Age"); got != "600" {
+		t.Errorf("Access-Control-Max-Age = %q, want 600", got)
+	}
+}
+
+func TestCORSActualRequestAllowsOrigin(t *testing.T) {
+	handler := newTestHandler(t)
+
+	request := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	request.Header.Set("Origin", "http://172.16.103.16:5173")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "http://172.16.103.16:5173" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want echoed origin", got)
+	}
+	if got := recorder.Header().Get("Access-Control-Expose-Headers"); got != requestIDHeader {
+		t.Errorf("Access-Control-Expose-Headers = %q, want %q", got, requestIDHeader)
+	}
+	if got := strings.Join(recorder.Header().Values("Vary"), ","); !strings.Contains(got, "Origin") {
+		t.Errorf("Vary = %q, want Origin", got)
+	}
+}
+
+func TestCORSWithoutOriginKeepsResponseUnchanged(t *testing.T) {
+	handler := newTestHandler(t)
+
+	request := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want empty header", got)
 	}
 }

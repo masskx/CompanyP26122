@@ -2,24 +2,37 @@
 
 Implements `docs/项目规划/设计文档.md` §3.1 and §4.2, with the additions from `Question.txt`.
 
+> **Current primary monitoring path:** the precomputed batch and event API described in
+> [maintenance-batch.md](maintenance-batch.md). It detects H1/H2/fault/offline/communication
+> and mains-loss events, caches them in openGauss, and serves 24 h context / YoY / MoM series.
+> The synchronous single-station endpoint below remains for ad-hoc analysis.
+
 ## Who does what
 
 ```text
 data acquisition -> main server DB -> MQTT ghmes/signal (or maintenance/v1/.../telemetry) ->
 this service's IoTDB (+ consumption watermark)
 
-main server timer -> POST /internal/v1/maintenance/analyses (window, data_cutoff, watermark)
-                  <- 200 structured result (health_level, explanation, findings, actions,
-                     limitations, data_snapshot, versions)
-main server: validates, applies the 24 h suppression window, creates or updates the internal
-work order, publishes the result to the frontend, stores the human review
+main server -> POST /internal/v1/maintenance/batches   (primary; previous day or explicit 24h)
+            <- BatchRecord (status ready|partial|failed, cached events)
+frontend/main server -> GET /api/v1/maintenance/batches/latest
+                     -> GET /api/v1/maintenance/events[/{event_id}]
+
+optional ad-hoc:
+main server -> POST /internal/v1/maintenance/analyses (window, data_cutoff, watermark)
+            <- 200 structured result (health_level, explanation, findings, actions,
+               limitations, data_snapshot, versions)
+
+main server: creates the work order from event_id, publishes it to the frontend,
+stores the human review
 main server -> PUT /internal/v1/maintenance/work-orders/{event_id}   (copy kept here)
 ```
 
 **What this service stores:**
 - IoTDB holds the time series and the consumption watermark.
-- openGauss holds only the conversations and the work-order copy (`Question.txt`).
-- Analysis results are not stored. The idempotency cache is in memory, for
+- openGauss holds conversations, batch/event cache (`maintenance_batch`,
+  `maintenance_event_cache`) and the work-order copy (`maintenance_work_order`).
+- Single-station analysis results are not stored. The idempotency cache is in memory, for
   `ANALYSIS_IDEMPOTENCY_TTL_SECONDS`.
 
 ## Interface
@@ -143,22 +156,26 @@ any finding → `watch`; no finding → `normal`.
     actions), with no raw series.
   - **Output:** `{"explanation", "primary_action"}`.
   - **Validation:** valid JSON, at most `MAINTENANCE_NARRATOR_MAX_CHARS` characters, and every
-    number, time and date must appear in the facts.
+    number, time and date must be backed by the facts. Reasonable rounding is accepted,
+    including small two-decimal values within 5% (e.g. `0.0824 → 0.08`); coarse one-decimal
+    rounding such as `0.482 → 0.5` is rejected.
   - **Fallback:** one retry with the error, then the rule template (`explanation_source:
     template`).
   - `insufficient_data` and `normal` never call the model.
   - `MAINTENANCE_NARRATOR_MODEL_NAME` can point to a different model than the assistant's.
+  - The same narrator also explains every **batch event**; see
+    [maintenance-batch.md](maintenance-batch.md#llm-explanation).
 
 ## Station directory and MQTT contract
 
 - **Station directory:** `data/stations.json` (`STATIONS_FILE`) holds a snapshot of the main
   server's configuration. It's re-read when the file changes, and its hash appears as
-  `stations.version` in `/health`. It isn't in openGauss, because openGauss holds only
-  conversations and work orders.
+  `stations.version` in `/health`. It isn't in openGauss; openGauss holds conversations,
+  the batch/event cache and the work-order copy.
   - **Fields** (from the prototype's system-management page): number, name, type,
-    communication type and ID, GPS, sampling period, calibration factor, background value,
-    dose L1 / L2, battery thresholds and runtime, rain gauge, detectors (serial, calibration
-    valid-until).
+    communication type and ID, GPS/latitude/longitude, sampling period, calibration factor,
+    background value, dose L1 / L2, battery thresholds and runtime, rain gauge, detectors
+    (serial, calibration valid-until), plus the optional aerosol/dust sampler status.
   - **Equipment IDs:** `<site>-DET-xx` for detectors, `<site>-BAT-01` for backup power,
     `<site>-ENV-01` for the shelter / environment unit.
 - **MQTT, current feed: `ghmes/signal`** (+ the `ghmes/server/status` heartbeat). These are

@@ -137,10 +137,12 @@ async def detector_status_events(store: TimeSeriesStore, st: Station, start: dat
         points = await store.query(st.station_id, dev.device_id, Metric.STATUS.value,
                                    start, end)
         samples = [Sample(p.time, p.value) for p in points if p.value is not None]
+        min_offline = max(1, s.event_offline_min_samples)
         if samples:
             spans = rules.runs(samples, {H1, H2, FAULT, OFFLINE}, max_gap=max_gap,
                                window_start=start, window_end=end)
-            out.extend(_span_candidate(st, dev, sp) for sp in spans)
+            out.extend(_span_candidate(st, dev, sp) for sp in spans
+                       if int(sp.level) != OFFLINE or len(sp.samples) >= min_offline)
         # comm=0 but the status stayed normal or is missing (an inconsistent/partial feed):
         # still make a communication-loss event, unless a status event already covers it.
         comm_points = await store.query(st.station_id, dev.device_id, Metric.COMM.value,
@@ -150,6 +152,8 @@ async def detector_status_events(store: TimeSeriesStore, st: Station, start: dat
             continue
         for span in rules.runs(comm, {0}, max_gap=max_gap,
                                window_start=start, window_end=end):
+            if len(span.samples) < min_offline:
+                continue
             if any(not (span.end < ev.start or span.start > ev.end)
                    for ev in out if ev.site_id == st.station_id
                    and ev.equipment_id == dev.device_id):

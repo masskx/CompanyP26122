@@ -2,6 +2,12 @@ export type MaintenanceStatus = 'pending' | 'confirmed'
 
 export type MaintenanceTab = 'pending' | 'confirmed'
 
+export type MaintenanceScanStatus =
+  | 'running'
+  | 'ready'
+  | 'partial'
+  | 'failed'
+
 export type EquipmentType = 'detector' | 'backup_power'
 
 export type EquipmentFilter = 'all' | EquipmentType
@@ -21,6 +27,45 @@ export interface MaintenanceFilters {
   keyword: string
 }
 
+export interface MaintenanceWindow {
+  start: string
+  end: string
+}
+
+export interface MaintenanceScan {
+  batchId: string
+  status: MaintenanceScanStatus
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+  isStale: boolean
+  window?: MaintenanceWindow
+  eventCount: number
+}
+
+export interface MaintenanceScanTriggerResponse {
+  started: boolean
+  scan: MaintenanceScan | null
+}
+
+export interface MaintenanceEventCounts {
+  pending: number
+  confirmed: number
+  watch: number
+  inspect: number
+  insufficient_data: number
+}
+
+export interface MaintenanceEventListResponse {
+  items: MaintenanceEvent[]
+  counts: MaintenanceEventCounts
+}
+
+export interface MaintenanceSnapshot extends MaintenanceEventListResponse {
+  revision: number
+  scan: MaintenanceScan | null
+}
+
 export interface TimeSeriesPoint {
   time: string
   value: number | null
@@ -30,7 +75,7 @@ export type DetectorTrendPeriod = 'current24h' | 'lastMonth' | 'lastYear'
 
 export interface DetectorPeriodTrend {
   doseRate: TimeSeriesPoint[]
-  rainfall: TimeSeriesPoint[]
+  incident: TimeSeriesPoint[]
 }
 
 export interface DetectorTrend {
@@ -39,23 +84,29 @@ export interface DetectorTrend {
   lastYear: DetectorPeriodTrend
 }
 
-export interface BackupTrend {
-  battery: TimeSeriesPoint[]
-  currentBattery: number
-  estimatedRuntimeHours: number
-  historicalRuntimeHours: number
+export interface VoltageStats {
+  start: string
+  end: string
+  mean: number | null
+  min: number | null
+  max: number | null
+  first: number | null
+  last: number | null
+  change: number | null
+  perHour: number | null
+  points: TimeSeriesPoint[]
 }
 
-export type ExplanationSource = 'model' | 'template'
+export interface BackupTrend {
+  current: VoltageStats
+  lastMonth: VoltageStats
+  lastYear: VoltageStats
+}
 
-export type FindingSeverity = 'watch' | 'inspect'
-
-export type ActionPriority = 'primary' | 'secondary'
-
-export interface AnalysisFinding {
+export interface AiFinding {
   ruleId: string
   code: string
-  severity: FindingSeverity
+  severity: HealthLevel | string
   metric: string
   observed: number | null
   baseline: number | null
@@ -65,50 +116,26 @@ export interface AnalysisFinding {
   sourceRefs: string[]
 }
 
-export interface AnalysisAction {
+export interface AiAction {
   actionCode: string
-  priority: ActionPriority
+  priority: 'primary' | 'secondary'
   text: string
   requiresHumanConfirmation: boolean
 }
 
-export interface AnalysisLimitation {
+export interface AiLimitation {
   code: string
   text: string
   affects: string
 }
 
-export interface AnalysisDataSnapshot {
-  window: {
-    start: string
-    end: string
-  }
-  dataAsOf: string
-  sampleCount: number
-  completeness: number
-  missingRate: number
-}
-
-export interface AnalysisVersions {
-  ruleSet: string
-  actionCatalog: string
-  prompt: string
-  model: {
-    name: string
-    precision: string
-    revision: string
-  }
-}
-
 export interface AiAnalysis {
+  summary: string
   explanation: string
-  explanationSource: ExplanationSource
-  findings: AnalysisFinding[]
-  actions: AnalysisAction[]
-  limitations: AnalysisLimitation[]
-  dataSnapshot: AnalysisDataSnapshot
-  versions: AnalysisVersions
-  generatedAt: string
+  explanationSource: 'model' | 'template' | string
+  findings: AiFinding[]
+  actions: AiAction[]
+  limitations: AiLimitation[]
 }
 
 export interface HumanReview {
@@ -121,28 +148,35 @@ export interface HumanReview {
 
 interface MaintenanceEventBase {
   id: string
-  eventNumber: string
+  batchId: string
+  eventCode: string
   triggeredAt: string
+  endedAt: string
+  durationSeconds: number
   siteId: string
   siteName: string
+  equipmentId: string
   equipmentName: string
   eventTitle: string
   eventSource: EventSource
+  riskType: EquipmentType
   healthLevel: HealthLevel
   status: MaintenanceStatus
+  openAtStart: boolean
+  openAtEnd: boolean
   aiAnalysis: AiAnalysis
   review?: HumanReview
 }
 
 export interface DetectorMaintenanceEvent extends MaintenanceEventBase {
   equipmentType: 'detector'
-  detectorTrend: DetectorTrend
+  detectorTrend?: DetectorTrend
   backupTrend?: never
 }
 
 export interface BackupMaintenanceEvent extends MaintenanceEventBase {
   equipmentType: 'backup_power'
-  backupTrend: BackupTrend
+  backupTrend?: BackupTrend
   detectorTrend?: never
 }
 
@@ -171,3 +205,11 @@ export const reviewOutcomeLabels: Record<ReviewOutcome, string> = {
   accurate: '准确',
   needs_revision: '需修正',
 }
+
+export const emptyMaintenanceCounts = (): MaintenanceEventCounts => ({
+  pending: 0,
+  confirmed: 0,
+  watch: 0,
+  inspect: 0,
+  insufficient_data: 0,
+})

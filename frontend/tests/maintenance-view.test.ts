@@ -1,128 +1,238 @@
 import { createApp, nextTick, type App } from 'vue'
-import { createPinia } from 'pinia'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WorkOrder } from '../src/api/modules/maintenance'
-import {
-  listStations,
-  listWorkOrders,
-} from '../src/api/modules/maintenance'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../src/api'
 import MaintenanceView from '../src/features/maintenance/MaintenanceView.vue'
+import { createMaintenanceEventFixtures } from './fixtures/maintenanceEvents'
 
-vi.mock('../src/api/modules/maintenance', () => ({
-  listWorkOrders: vi.fn(),
-  listStations: vi.fn(),
-  putWorkOrderReview: vi.fn(),
-  fetchTelemetry: vi.fn(),
+const maintenanceApi = vi.hoisted(() => ({
+  listMaintenanceEvents: vi.fn(),
+  getMaintenanceEvent: vi.fn(),
+  reviewMaintenanceEvent: vi.fn(),
+  getLatestMaintenanceScan: vi.fn(),
+  triggerMaintenanceScan: vi.fn(),
+  streamMaintenanceEvents: vi.fn(() => new Promise(() => undefined)),
 }))
 
-vi.mock('../src/features/maintenance/components/EChart.vue', () => ({
-  default: {
-    name: 'EChart',
-    props: ['option', 'label', 'height'],
-    template: '<div class="echart-stub" role="img" :aria-label="label"></div>',
-  },
-}))
+vi.mock('@/api/modules/maintenance', () => maintenanceApi)
 
-const workOrder: WorkOrder = {
-  event_id: 'AS06-BAT-01:backup.mains_lost:1795404840000',
-  site_id: 'AS06',
-  equipment_id: 'AS06-BAT-01',
-  risk_type: 'backup_power',
-  health_level: 'watch',
-  status: 'pending',
-  triggered_at: '2026-11-23T16:33:00+08:00',
-  ai_result: {
-    explanation: '外部交流供电中断，备电续航下降。',
-    explanation_source: 'template',
-    findings: [
-      {
-        rule_id: 'BACKUP-RUNTIME-DROP',
-        code: 'backup.runtime_drop',
-        severity: 'watch',
-        metric: 'runtime_hours',
-        observed: 18,
-        baseline: 23.66,
-        message: '参考续航 18.0 小时，较基线下降约 24%',
-        source_refs: [],
-      },
-    ],
-    actions: [
-      {
-        action_code: 'backup.check_charging_path',
-        priority: 'primary',
-        text: '检查充电模块、接线和实际负载',
-        requires_human_confirmation: true,
-      },
-    ],
-    limitations: [],
-    data_snapshot: {
-      window: {
-        start: '2026-11-23T00:00:00+08:00',
-        end: '2026-11-24T00:00:00+08:00',
-      },
-      data_as_of: '2026-11-23T23:59:30+08:00',
-      sample_count: 2882,
-      completeness: 1,
-      missing_rate: 0,
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  maintenanceApi.listMaintenanceEvents.mockResolvedValue({
+    items: [],
+    counts: {
+      pending: 0,
+      confirmed: 0,
+      watch: 0,
+      inspect: 0,
+      insufficient_data: 0,
     },
-    versions: {
-      rule_set: 'rules',
-      action_catalog: 'actions',
-      prompt: 'prompt',
-      model: { name: 'qwen3-14b', precision: 'W8A8', revision: 'test' },
-    },
-    generated_at: '2026-11-24T00:05:00+08:00',
-  },
-  review: null,
-}
-
-let app: App | null = null
-let host: HTMLElement | null = null
-
-afterEach(() => {
-  app?.unmount()
-  host?.remove()
-  app = null
-  host = null
+  })
 })
 
-describe('maintenance view with the work-order API', () => {
-  it('renders a real work-order copy in the pending list', async () => {
-    vi.mocked(listStations).mockResolvedValue([
-      { station_id: 'AS06', name: '监测站 06' },
-    ])
-    vi.mocked(listWorkOrders).mockResolvedValue([workOrder])
+async function renderView(): Promise<{ app: App; cleanup: () => void }> {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const app = createApp(MaintenanceView)
+  app.use(createPinia())
+  app.mount(host)
+  await nextTick()
+  await Promise.resolve()
+  await nextTick()
+  return {
+    app,
+    cleanup() {
+      app.unmount()
+      host.remove()
+    },
+  }
+}
 
-    host = document.createElement('div')
-    document.body.appendChild(host)
-    app = createApp(MaintenanceView)
-    app.use(createPinia())
-    app.mount(host)
-    await nextTick()
-
-    await vi.waitFor(() => {
-      expect(host?.textContent).toContain('参考续航 18.0 小时')
+describe('maintenance view scan status', () => {
+  it('shows a successful Go scan without exposing normal events', async () => {
+    maintenanceApi.getLatestMaintenanceScan.mockResolvedValue({
+      batchId: 'batch-scan',
+      status: 'ready',
+      startedAt: '2026-12-04T00:10:00+08:00',
+      finishedAt: '2026-12-04T00:11:00+08:00',
+      error: null,
+      isStale: false,
+      eventCount: 0,
     })
+    const view = await renderView()
 
-    expect(host?.textContent).toContain('共 1 条')
-    expect(host?.textContent).toContain('AS06')
-    expect(host?.textContent).toContain('监测站 06')
-    expect(host?.textContent).toContain('查看分析')
+    try {
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain('扫描正常')
+      })
+      expect(document.body.textContent).toContain('暂无待确认事件')
+    } finally {
+      view.cleanup()
+    }
   })
 
-  it('shows the empty state when the backend has no work-order copies', async () => {
-    vi.mocked(listStations).mockResolvedValue([])
-    vi.mocked(listWorkOrders).mockResolvedValue([])
-
-    host = document.createElement('div')
-    document.body.appendChild(host)
-    app = createApp(MaintenanceView)
-    app.use(createPinia())
-    app.mount(host)
-    await nextTick()
-
-    await vi.waitFor(() => {
-      expect(host?.textContent).toContain('暂无待确认事件')
+  it('shows the failure reason from the Go scan record', async () => {
+    maintenanceApi.getLatestMaintenanceScan.mockResolvedValue({
+      batchId: 'batch-scan',
+      status: 'failed',
+      startedAt: '2026-12-04T00:10:00+08:00',
+      finishedAt: '2026-12-04T00:11:00+08:00',
+      error: '分析服务暂时不可用',
+      isStale: false,
+      eventCount: 0,
     })
+    const view = await renderView()
+
+    try {
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain('扫描失败')
+        expect(document.body.textContent).toContain('分析服务暂时不可用')
+      })
+    } finally {
+      view.cleanup()
+    }
+  })
+
+  it('keeps historical pending events when the latest batch is empty', async () => {
+    const event = createMaintenanceEventFixtures().find(
+      (item) => item.status === 'pending',
+    )!
+    maintenanceApi.listMaintenanceEvents.mockResolvedValue({
+      items: [event],
+      counts: {
+        pending: 1,
+        confirmed: 0,
+        watch: 1,
+        inspect: 0,
+        insufficient_data: 0,
+      },
+    })
+    maintenanceApi.getLatestMaintenanceScan.mockResolvedValue({
+      batchId: 'batch-empty',
+      status: 'ready',
+      startedAt: '2026-12-07T00:10:00+08:00',
+      finishedAt: '2026-12-07T00:11:00+08:00',
+      error: null,
+      isStale: false,
+      eventCount: 0,
+    })
+    const view = await renderView()
+
+    try {
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain(
+          '本批次无新事件 · 保留 1 条历史待处理',
+        )
+        expect(document.body.textContent).toContain(event.eventTitle)
+        expect(document.body.textContent).toContain('序号')
+        expect(document.body.textContent).toContain('发生时间')
+        expect(document.body.textContent).toContain(event.id)
+        expect(document.body.textContent).toContain('持续 10 分钟')
+      })
+      const row = document.querySelector('tbody tr')
+      expect(row?.querySelector('.index-cell')?.textContent?.trim()).toBe('1')
+      expect(row?.querySelector('.time-cell')?.textContent).toContain(
+        '2026-10-15 09:42',
+      )
+      expect(document.body.textContent).not.toContain('MNT-')
+    } finally {
+      view.cleanup()
+    }
+  })
+
+  it('shows event loading failure next to scan status', async () => {
+    maintenanceApi.listMaintenanceEvents.mockRejectedValue(
+      new Error('Request failed with status code 502'),
+    )
+    maintenanceApi.getLatestMaintenanceScan.mockResolvedValue({
+      batchId: 'batch-scan',
+      status: 'ready',
+      startedAt: '2026-12-04T00:10:00+08:00',
+      finishedAt: '2026-12-04T00:11:00+08:00',
+      error: null,
+      isStale: false,
+      eventCount: 0,
+    })
+    const view = await renderView()
+
+    try {
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain('事件加载失败')
+        expect(document.body.textContent).toContain('扫描正常')
+        expect(document.body.textContent).toContain(
+          'Request failed with status code 502',
+        )
+      })
+      const retry = Array.from(document.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === '重试',
+      )
+      retry?.click()
+      await vi.waitFor(() => {
+        expect(maintenanceApi.listMaintenanceEvents).toHaveBeenCalledTimes(2)
+      })
+    } finally {
+      view.cleanup()
+    }
+  })
+
+  it('starts an immediate analysis from the scan status card', async () => {
+    maintenanceApi.getLatestMaintenanceScan.mockResolvedValue({
+      batchId: 'batch-scan',
+      status: 'ready',
+      startedAt: '2026-12-04T00:10:00+08:00',
+      finishedAt: '2026-12-04T00:11:00+08:00',
+      error: null,
+      isStale: false,
+      eventCount: 0,
+    })
+    maintenanceApi.triggerMaintenanceScan.mockResolvedValue({
+      started: true,
+      scan: {
+        batchId: 'batch-scan',
+        status: 'running',
+        startedAt: '2026-12-04T00:10:00+08:00',
+        finishedAt: null,
+        error: null,
+        isStale: false,
+        eventCount: 0,
+      },
+    })
+    const view = await renderView()
+
+    try {
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain('扫描正常')
+      })
+      const button = Array.from(document.querySelectorAll('button')).find(
+        (item) => item.textContent?.trim() === '立即分析',
+      )
+      button?.click()
+      await vi.waitFor(() => {
+        expect(maintenanceApi.triggerMaintenanceScan).toHaveBeenCalledOnce()
+      })
+    } finally {
+      view.cleanup()
+    }
+  })
+
+  it('shows only one unavailable card when the backend is stopped', async () => {
+    const unavailable = new ApiError('Request failed with status code 502', {
+      status: 502,
+    })
+    maintenanceApi.listMaintenanceEvents.mockRejectedValue(unavailable)
+    maintenanceApi.getLatestMaintenanceScan.mockRejectedValue(unavailable)
+    const view = await renderView()
+
+    try {
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain('后端服务未启动')
+      })
+      expect(document.querySelectorAll('.maintenance-scan-status')).toHaveLength(0)
+      expect(document.querySelectorAll('.maintenance-load-error')).toHaveLength(1)
+      expect(document.body.textContent).not.toContain('重试')
+    } finally {
+      view.cleanup()
+    }
   })
 })

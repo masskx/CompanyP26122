@@ -26,18 +26,3 @@ CREATE INDEX ix_mwo_equipment ON maintenance_work_order (site_id, equipment_id, 
 
 -- Assistant: which preset workflow a conversation belongs to (NULL = free chat).
 ALTER TABLE chat_session ADD COLUMN workflow VARCHAR(40);
-
--- Assistant: generated monitoring reports (part of the conversation; files on disk).
-CREATE TABLE assistant_report (
-    report_id    VARCHAR(40)  PRIMARY KEY,
-    user_id      VARCHAR(128) NOT NULL,
-    session_id   VARCHAR(40),
-    title        VARCHAR(200) NOT NULL,
-    params       TEXT         NOT NULL,   -- JSON: stations, window, metrics, unit, decimals, granularity
-    file_name    VARCHAR(200) NOT NULL,
-    size_bytes   INTEGER      NOT NULL,
-    row_count    INTEGER      NOT NULL,
-    created_at   TIMESTAMP WITH TIME ZONE NOT NULL,
-    deleted_at   TIMESTAMP WITH TIME ZONE
-);
-CREATE INDEX ix_assistant_report_user ON assistant_report (user_id, created_at);

@@ -1,120 +1,158 @@
 import http from '../client'
-import internalHttp from '../internal'
+import { ApiError } from '../client'
+import { SSEParser, type ServerSentEvent } from '../sse'
+import type {
+  MaintenanceEvent,
+  MaintenanceEventCounts,
+  MaintenanceEventListResponse,
+  MaintenanceScan,
+  MaintenanceScanTriggerResponse,
+  MaintenanceSnapshot,
+  MaintenanceStatus,
+  ReviewOutcome,
+} from '@/features/maintenance/types'
 
-export type WorkOrderRiskType = 'detector' | 'backup_power' | 'general'
-export type WorkOrderHealthLevel = 'watch' | 'inspect' | 'insufficient_data'
-export type WorkOrderStatus = 'pending' | 'confirmed'
+const eventsPath = '/v1/maintenance/events'
 
-export interface WorkOrderReview {
-  outcome: 'accurate' | 'needs_revision'
-  comment: string
-  reviewed_at: string
-  updated_at?: string | null
-  archived_at?: string | null
+export function listMaintenanceEvents(
+  status?: MaintenanceStatus,
+): Promise<MaintenanceEventListResponse> {
+  return http
+    .get<MaintenanceEventListResponse>(eventsPath, {
+      params: status ? { status } : undefined,
+    })
+    .then((response) => response.data)
 }
 
-export interface WorkOrder {
-  event_id: string
-  site_id: string
-  equipment_id: string
-  risk_type: WorkOrderRiskType
-  health_level: WorkOrderHealthLevel
-  status: WorkOrderStatus | null
-  triggered_at: string
-  analysis_id?: string | null
-  ai_result?: Record<string, unknown> | null
-  review?: WorkOrderReview | null
-  updated_at?: string | null
-  received_at?: string | null
+export function getMaintenanceEvent(id: string): Promise<MaintenanceEvent> {
+  return http
+    .get<MaintenanceEvent>(`${eventsPath}/${encodeURIComponent(id)}`)
+    .then((response) => response.data)
 }
 
-export interface WorkOrderList {
-  items: WorkOrder[]
-  next_offset: number | null
-}
-
-export interface ReviewSubmission {
-  outcome: 'accurate' | 'needs_revision'
-  comment?: string
-  reviewed_at?: string
-  updated_at?: string
-  archived_at?: string
-}
-
-export interface StationDeviceSummary {
-  device_id: string
-  name?: string
-}
-
-export interface StationSummary {
-  station_id: string
-  name: string
-  devices?: StationDeviceSummary[]
-  backup_power_id?: string | null
-  environment_id?: string | null
-}
-
-export interface TelemetryPoint {
-  time: string
-  value?: number | null
-  avg?: number | null
-  min?: number | null
-  max?: number | null
-  count?: number
-}
-
-export interface TelemetryResponse {
-  station_id: string
-  equipment_id: string
-  metric: string
-  unit: string | null
-  calibration_factor: number | null
-  interval_seconds: number | null
-  points: TelemetryPoint[]
-}
-
-export interface TelemetryQuery {
-  metric: string
-  device_id?: string
-  start: string
-  end: string
-  interval?: number
-}
-
-const workOrdersPath = '/maintenance/work-orders'
-
-export function listWorkOrders(limit = 200, offset = 0): Promise<WorkOrder[]> {
-  return internalHttp
-    .get<WorkOrderList>(workOrdersPath, { params: { limit, offset } })
-    .then((response) => response.data.items ?? [])
-}
-
-export function putWorkOrderReview(
-  eventId: string,
-  submission: ReviewSubmission,
-): Promise<WorkOrder> {
-  return internalHttp
-    .put<WorkOrder>(
-      `${workOrdersPath}/${encodeURIComponent(eventId)}/review`,
-      submission,
+export function reviewMaintenanceEvent(
+  id: string,
+  outcome: ReviewOutcome,
+  comment: string,
+): Promise<MaintenanceEvent> {
+  return http
+    .put<MaintenanceEvent>(
+      `${eventsPath}/${encodeURIComponent(id)}/review`,
+      { outcome, comment },
     )
     .then((response) => response.data)
 }
 
-export function listStations(): Promise<StationSummary[]> {
+export function getLatestMaintenanceScan(): Promise<MaintenanceScan | null> {
   return http
-    .get<StationSummary[]>('/v1/stations')
+    .get<{ scan: MaintenanceScan | null }>(
+      '/v1/maintenance/scan-status/latest',
+    )
+    .then((response) => response.data.scan)
+}
+
+export function triggerMaintenanceScan(): Promise<MaintenanceScanTriggerResponse> {
+  return http
+    .post<MaintenanceScanTriggerResponse>('/v1/maintenance/scans')
     .then((response) => response.data)
 }
 
-export function fetchTelemetry(
-  stationId: string,
-  query: TelemetryQuery,
-): Promise<TelemetryResponse> {
-  return http
-    .get<TelemetryResponse>(
-      `/v1/stations/${encodeURIComponent(stationId)}/telemetry`,
-      { params: query },
+export type MaintenanceStreamEvent =
+  | { type: 'snapshot'; data: MaintenanceSnapshot }
+  | {
+      type: 'event.upserted'
+      event: MaintenanceEvent
+      counts: MaintenanceEventCounts
+    }
+  | { type: 'scan.updated'; scan: MaintenanceScan | null }
+
+interface MaintenanceStreamOptions {
+  signal?: AbortSignal
+  onEvent: (event: MaintenanceStreamEvent) => void
+}
+
+export async function streamMaintenanceEvents(
+  options: MaintenanceStreamOptions,
+): Promise<void> {
+  const apiBase = import.meta.env.VITE_API_BASE_URL?.trim() || '/api'
+  const response = await fetch(
+    `${apiBase.replace(/\/$/, '')}/v1/maintenance/events/stream`,
+    {
+      headers: { Accept: 'text/event-stream' },
+      signal: options.signal,
+    },
+  )
+  if (!response.ok) {
+    throw new ApiError(
+      `维护事件流请求失败（HTTP ${response.status}）`,
+      { status: response.status },
     )
-    .then((response) => response.data)
+  }
+  if (!response.body) {
+    throw new ApiError('当前浏览器无法读取维护事件流')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const parser = new SSEParser()
+  const consume = (events: ServerSentEvent[]) => {
+    for (const raw of events) {
+      const event = parseMaintenanceStreamEvent(raw)
+      if (event) {
+        options.onEvent(event)
+      }
+    }
+  }
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) {
+        break
+      }
+      consume(parser.push(decoder.decode(value, { stream: true })))
+    }
+    consume(parser.push(decoder.decode()))
+    consume(parser.finish())
+  } finally {
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+function parseMaintenanceStreamEvent(
+  raw: ServerSentEvent,
+): MaintenanceStreamEvent | null {
+  let data: unknown
+  try {
+    data = JSON.parse(raw.data)
+  } catch {
+    return null
+  }
+  if (raw.event === 'snapshot' && isRecord(data) && Array.isArray(data.items)) {
+    return { type: 'snapshot', data: data as unknown as MaintenanceSnapshot }
+  }
+  if (
+    raw.event === 'event.upserted' &&
+    isRecord(data) &&
+    isRecord(data.event) &&
+    isRecord(data.counts)
+  ) {
+    return {
+      type: 'event.upserted',
+      event: data.event as unknown as MaintenanceEvent,
+      counts: data.counts as unknown as MaintenanceEventCounts,
+    }
+  }
+  if (raw.event === 'scan.updated' && isRecord(data)) {
+    return {
+      type: 'scan.updated',
+      scan: data.scan as MaintenanceScan | null,
+    }
+  }
+  return null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }

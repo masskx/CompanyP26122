@@ -3,8 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
+    "dev:remote": "vite --mode development-remote",
+    "desktop:dev": "concurrently -k \"npm:dev\" \"wait-on http://127.0.0.1:5173 && electron .\"",
+    "desktop:dev:remote": "concurrently -k \"npm:dev:remote\" \"wait-on http://127.0.0.1:5173 && electron .\"",
+    "desktop:pack": "npm run build && electron-builder --win portable --x64",
     "type-check": "vue-tsc -b --force",
     "test": "vitest run",
     "build": "npm run type-check && vite build",
@@ -23,10 +28,36 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@vitejs/plugin-vue": "^6.0.10",
+    "concurrently": "^10.1.0",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
     "jsdom": "^29.1.1",
     "typescript": "~5.9.3",
     "vite": "^8.3.5",
     "vitest": "^5.1.0",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.3.14",
+    "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "com.swfh.maintenance",
+    "productName": "设备预测性维护工作站",
+    "artifactName": "SWFH-Maintenance-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
   }
 }

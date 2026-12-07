@@ -7,7 +7,8 @@ import {
   reviewOutcomeLabels,
   type MaintenanceEvent,
 } from '../types'
-import { formatDateTime } from '../utils'
+import { formatDateTime, formatDuration, formatEventTime } from '../utils'
+import EventIdDisplay from './EventIdDisplay.vue'
 
 const PAGE_SIZE = 8
 
@@ -26,6 +27,31 @@ const hasActiveFilters = computed(
     maintenance.filters.siteId !== 'all' ||
     maintenance.filters.equipmentType !== 'all',
 )
+
+const emptyDescription = computed(() => {
+  if (hasActiveFilters.value) {
+    return '可调整站点、设备类型或搜索条件后重试。'
+  }
+  if (maintenance.activeTab === 'confirmed') {
+    return '完成人工审核的事件将显示在这里。'
+  }
+  if (maintenance.scanStatusError) {
+    return '扫描状态暂不可用，请刷新后确认本次检测是否正常执行。'
+  }
+  if (!maintenance.scanStatus) {
+    return '尚无扫描记录，当前不能据此判断设备是否正常。'
+  }
+  if (maintenance.scanStatus.status === 'failed') {
+    return '最近扫描失败，本轮结果不完整，请检查扫描状态后重试。'
+  }
+  if (maintenance.scanStatus.status === 'running') {
+    return '正在分析最近一个完整自然日的数据。'
+  }
+  if (maintenance.scanStatus.status === 'partial') {
+    return '部分站点分析未完成，请结合扫描状态查看结果。'
+  }
+  return '最近扫描正常运行，未发现需要人工审核的事件。'
+})
 
 const pageCount = computed(() =>
   Math.max(1, Math.ceil(maintenance.filteredEvents.length / PAGE_SIZE)),
@@ -89,6 +115,17 @@ function setPage(page: number) {
     <header class="event-list__header">
       <div>
         <h2 id="event-list-title">{{ listTitle }}</h2>
+        <div class="health-summary" aria-label="健康等级统计">
+          <span data-health-level="watch">
+            需关注 {{ maintenance.healthCounts.watch }}
+          </span>
+          <span data-health-level="inspect">
+            建议检修 {{ maintenance.healthCounts.inspect }}
+          </span>
+          <span data-health-level="insufficient_data">
+            数据不足 {{ maintenance.healthCounts.insufficient_data }}
+          </span>
+        </div>
       </div>
       <span aria-live="polite">共 {{ maintenance.filteredEvents.length }} 条</span>
     </header>
@@ -97,18 +134,23 @@ function setPage(page: number) {
       <table class="event-table">
         <thead>
           <tr>
+            <th>序号</th>
             <th>事件 / 风险</th>
             <th>站点 / 设备</th>
+            <th>发生时间</th>
             <th>AI 分析摘要</th>
             <th>操作</th>
           </tr>
         </thead>
         <tbody>
           <tr
-            v-for="event in paginatedEvents"
+            v-for="(event, index) in paginatedEvents"
             :key="event.id"
             :data-status="event.status"
           >
+            <td class="index-cell" data-label="序号">
+              <span>{{ pageStart + index }}</span>
+            </td>
             <td data-label="事件 / 风险">
               <div class="event-cell">
                 <div class="event-cell__title">
@@ -121,24 +163,28 @@ function setPage(page: number) {
                   </span>
                 </div>
                 <div class="event-cell__meta">
-                  <span>{{ event.eventNumber }}</span>
-                  <i aria-hidden="true"></i>
-                  <time :datetime="event.triggeredAt">
-                    {{ formatDateTime(event.triggeredAt) }}
-                  </time>
-                  <i aria-hidden="true"></i>
                   <span>{{ eventSourceLabels[event.eventSource] }}</span>
+                  <i aria-hidden="true"></i>
+                  <EventIdDisplay class="event-cell__id" :id="event.id" />
                 </div>
               </div>
             </td>
             <td data-label="站点 / 设备">
               <div class="site-cell">
-                <div>
+                <div :title="`${event.siteId} ${event.siteName}`">
                   <strong>{{ event.siteId }}</strong>
                   <span>{{ event.siteName }}</span>
                 </div>
-                <small>{{ event.equipmentName }}</small>
+                <small :title="event.equipmentName">
+                  {{ event.equipmentName }}
+                </small>
               </div>
+            </td>
+            <td class="time-cell" data-label="发生时间">
+              <time :datetime="event.triggeredAt">
+                {{ formatEventTime(event.triggeredAt) }}
+              </time>
+              <small>持续 {{ formatDuration(event.durationSeconds) }}</small>
             </td>
             <td data-label="AI 分析摘要">
               <div class="analysis-cell">
@@ -222,11 +268,7 @@ function setPage(page: number) {
         }}
       </h3>
       <p>
-        {{
-          hasActiveFilters
-            ? '可调整站点、设备类型或搜索条件后重试。'
-            : '检测到异常后，新事件将显示在这里。'
-        }}
+        {{ emptyDescription }}
       </p>
     </div>
 
@@ -340,6 +382,31 @@ function setPage(page: number) {
   content: "";
 }
 
+.health-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.health-summary span {
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #fff4dd;
+  color: #94600b;
+  font-size: 11px;
+}
+
+.health-summary span[data-health-level="inspect"] {
+  background: #fff0e9;
+  color: #ad5628;
+}
+
+.health-summary span[data-health-level="insufficient_data"] {
+  background: #eef2f5;
+  color: #5f7283;
+}
+
 .event-list__header > span {
   flex: none;
   padding: 5px 10px;
@@ -356,7 +423,7 @@ function setPage(page: number) {
 
 .event-table {
   width: 100%;
-  min-width: 1000px;
+  min-width: 1180px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -371,19 +438,27 @@ function setPage(page: number) {
 }
 
 .event-table th:nth-child(1) {
-  width: 25%;
+  width: 5%;
 }
 
 .event-table th:nth-child(2) {
-  width: 17%;
+  width: 20%;
 }
 
 .event-table th:nth-child(3) {
-  width: 43%;
+  width: 22%;
 }
 
 .event-table th:nth-child(4) {
-  width: 15%;
+  width: 14%;
+}
+
+.event-table th:nth-child(5) {
+  width: 29%;
+}
+
+.event-table th:nth-child(6) {
+  width: 10%;
 }
 
 .event-table td {
@@ -410,6 +485,24 @@ function setPage(page: number) {
   background: #f8fbfe;
 }
 
+.index-cell {
+  color: #7a8fa1 !important;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.index-cell span {
+  display: inline-grid;
+  min-width: 25px;
+  height: 25px;
+  place-items: center;
+  border-radius: 999px;
+  background: #f0f5f9;
+  color: #60798d;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .event-cell {
   min-width: 0;
 }
@@ -430,13 +523,21 @@ function setPage(page: number) {
 
 .event-cell__meta {
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   gap: 6px;
   margin-top: 7px;
   color: #65798b;
   font-size: 12px;
   line-height: 1.5;
+}
+
+.event-cell__meta > span:first-child {
+  flex: none;
+}
+
+.event-cell__id {
+  flex: 1;
 }
 
 .event-cell__meta i {
@@ -448,29 +549,60 @@ function setPage(page: number) {
 
 .site-cell {
   display: grid;
-  gap: 6px;
+  min-width: 0;
+  gap: 5px;
 }
 
 .site-cell > div {
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
   align-items: baseline;
   gap: 8px;
+  white-space: nowrap;
 }
 
 .site-cell strong {
+  flex: none;
   color: #315b79;
   font-size: 14px;
 }
 
 .site-cell span {
+  min-width: 0;
+  overflow: hidden;
   color: #536b80;
   font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .site-cell small {
+  overflow: hidden;
   color: #65798b;
   font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.time-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.time-cell time,
+.time-cell small {
+  display: block;
+  white-space: nowrap;
+}
+
+.time-cell time {
+  color: #405f78;
+  font-size: 12px;
+}
+
+.time-cell small {
+  margin-top: 6px;
+  color: #718596;
+  font-size: 11px;
 }
 
 .analysis-cell {

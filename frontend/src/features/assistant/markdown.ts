@@ -42,7 +42,7 @@ export function renderMarkdown(source: string): string {
   const html = typeof rendered === 'string' ? rendered : ''
   const sanitized = DOMPurify.sanitize(html, {
     ALLOWED_TAGS: allowedTags,
-    ALLOWED_ATTR: ['href', 'title'],
+    ALLOWED_ATTR: ['align', 'href', 'title'],
     ALLOW_DATA_ATTR: false,
     FORBID_TAGS: ['img', 'script', 'style'],
     FORBID_ATTR: ['style'],
@@ -53,6 +53,15 @@ export function renderMarkdown(source: string): string {
   template.content.querySelectorAll('a').forEach((link) => {
     link.setAttribute('target', '_blank')
     link.setAttribute('rel', 'noopener noreferrer')
+  })
+  template.content.querySelectorAll('table').forEach((table) => {
+    const wrapper = document.createElement('div')
+    wrapper.className = 'assistant-table-scroll'
+    wrapper.tabIndex = 0
+    wrapper.setAttribute('role', 'region')
+    wrapper.setAttribute('aria-label', '数据表格，可横向滚动')
+    table.replaceWith(wrapper)
+    wrapper.appendChild(table)
   })
   return template.innerHTML
 }

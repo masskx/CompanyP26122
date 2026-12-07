@@ -54,7 +54,6 @@ services:
     volumes:
       - ./.env:/app/.env:ro
       - ./data:/app/data:ro
-      - reports:/app/var/reports
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
@@ -79,6 +78,3 @@ services:
     profiles: ["batch"]
     # One-shot: triggered by the systemd timer (or manually with --profile batch run --rm).
     # It writes the precomputed events to openGauss; the API reads them.
-
-volumes:
-  reports:

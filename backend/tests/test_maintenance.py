@@ -210,6 +210,11 @@ def test_narration_validation():
     evidence = {"findings": [{"observed": 0.482, "window": "2026-11-13T03:17:00+08:00/..."}]}
     ok = '{"explanation": "最高 0.48 µGy/h，03:17 起", "primary_action": "a"}'
     assert parse(ok, evidence, ["a"], 100)[1] == "a"
+    small = {"findings": [{"observed": 0.0898}]}
+    assert parse('{"explanation": "均值 0.09 µGy/h", "primary_action": "a"}',
+                 small, ["a"], 100)[1] == "a"
+    assert parse('{"explanation": "均值 0.08 µGy/h", "primary_action": "a"}',
+                 {"findings": [{"observed": 0.0824}]}, ["a"], 100)[1] == "a"
     for raw, why in [('{"explanation": "最高 0.5", "primary_action": "a"}', "数值"),
                      ('{"explanation": "05:00 起", "primary_action": "a"}', "时间"),
                      ('{"explanation": "ok", "primary_action": "b"}', "primary_action"),

@@ -25,7 +25,7 @@ from app.maintenance.events import (
     detector_status_events,
     merge_events,
 )
-from app.maintenance.narrator import InvalidNarration, Narrator
+from app.maintenance.narrator import OFFLINE_SAFE_SYSTEM, OFFLINE_SYSTEM, InvalidNarration, Narrator
 from app.maintenance.schemas import Finding
 from app.stations.store import StationStore
 from app.timeseries.iotdb import TimeSeriesStore
@@ -141,12 +141,18 @@ class BatchService:
         candidates = [a.get("action_code") for a in actions if a.get("action_code")]
         findings = result.get("findings") or []
         level_label = {"watch": "需关注", "inspect": "建议检修"}.get(ev.health_level, "")
+        duration_s = round((ev.end - ev.start).total_seconds())
+        duration_min = round(duration_s / 60)
         evidence = {
             "site_id": ev.site_id, "equipment_id": ev.equipment_id,
-            "risk_type": ev.risk_type, "status": result.get("status"),
+            "risk_type": ev.risk_type, "event_kind": result.get("event_code") or ev.risk_type,
+            "status": result.get("status"),
             "health_level": ev.health_level, "health_level_label": level_label,
             "start": ev.start.isoformat(), "end": ev.end.isoformat(),
-            "duration_minutes": round((ev.end - ev.start).total_seconds() / 60),
+            "start_local": ev.start.astimezone(self.tz).isoformat(),
+            "end_local": ev.end.astimezone(self.tz).isoformat(),
+            "duration_seconds": duration_s,
+            "duration_minutes": duration_min,
             "summary": result.get("summary") or "",
             "findings": [{k: v for k, v in f.items() if k != "source_refs"}
                          for f in findings],
@@ -160,14 +166,29 @@ class BatchService:
         }
         explanation, source = None, "template"
         if self.narrator is not None and self.s.maintenance_use_llm and candidates:
+            offline = result.get("event_code") in ("detector.offline",
+                                                   "detector.communication_lost")
             try:
-                explanation, primary, _ = await self.narrator.narrate(evidence, candidates)
+                explanation, primary, _ = await self.narrator.narrate(
+                    evidence, candidates, system=OFFLINE_SYSTEM if offline else None)
                 source = "model"
                 if primary:
                     actions.sort(key=lambda a: 0 if a.get("action_code") == primary else 1)
                     result["actions"] = actions
             except InvalidNarration as exc:
                 logger.info("batch event %s: template explanation (%s)", ev.event_id, exc)
+                if offline:
+                    try:
+                        explanation, primary, _ = await self.narrator.narrate(
+                            evidence, candidates, system=OFFLINE_SAFE_SYSTEM)
+                        source = "model"
+                        if primary:
+                            actions.sort(key=lambda a: 0 if a.get("action_code") == primary
+                                         else 1)
+                            result["actions"] = actions
+                    except InvalidNarration as safe_exc:
+                        logger.info("batch event %s: safe offline explanation failed (%s)",
+                                    ev.event_id, safe_exc)
             except Exception as exc:
                 logger.warning("batch event %s: narrator failed (%s)", ev.event_id, exc)
         if not explanation:

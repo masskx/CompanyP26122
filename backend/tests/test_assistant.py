@@ -1,13 +1,11 @@
 """Assistant preset workflows (LangGraph router + workflow nodes) with a scripted model:
-routing, stage / result events, Excel reports, conversation ownership and claiming."""
+routing, stage / result events, conversation ownership and claiming."""
 
 import asyncio
-import io
 import json
 
 import pytest
 from langchain_core.messages import AIMessage
-from openpyxl import load_workbook
 
 from app.api.chat import _with_heartbeat
 
@@ -18,8 +16,7 @@ CLIENT_A = {"X-Client-Id": "browser-a"}
 
 
 def params(**kw) -> AIMessage:
-    base = {"site_ids": [], "start": None, "end": None, "metrics": [], "unit": None,
-            "decimals": None, "granularity": None}
+    base = {"site_ids": [], "start": None, "end": None}
     return AIMessage(content=json.dumps({**base, **kw}, ensure_ascii=False))
 
 
@@ -32,8 +29,15 @@ async def chat(client, message, headers=CLIENT_A, **kw):
 async def test_workflow_list(make_client):
     client, _ = await make_client(None)
     items = (await client.get("/assistant/workflows")).json()
-    assert [i["id"] for i in items] == ["monitoring_report", "system_info", "dose_assessment",
-                                        "maintenance_advice"]
+    assert [i["id"] for i in items] == ["system_info", "dose_assessment", "maintenance_advice"]
+
+
+async def test_report_workflow_is_gone(make_client):
+    client, _ = await make_client(None)
+    r = await client.post("/chat", json={
+        "message": "导出 AS01 最近 1 小时报表", "stream": False,
+        "workflow": "monitoring_report"}, headers=CLIENT_A)
+    assert r.status_code == 422
 
 
 async def test_system_info_workflow(make_client):
@@ -54,36 +58,6 @@ async def test_system_info_workflow(make_client):
     assert "全网站点运行状态" in facts and '"AS11"' in facts and "设备故障" in facts
     sessions = (await client.get("/sessions", headers=CLIENT_A)).json()
     assert sessions[0]["workflow"] == "system_info"
-
-
-async def test_report_workflow_and_download(make_client, store):
-    end = store.now.astimezone(store.now.tzinfo)
-    client, llm = await make_client([
-        params(site_ids=["AS01", "XX99"], metrics=["dose_rate", "battery_voltage"], decimals=2,
-               granularity="hour",
-               start=(end.replace(minute=0, second=0, microsecond=0)).strftime("%Y-%m-%d %H:%M")),
-        AIMessage(content="报表已生成 [1]。")], settings_=None)
-    # explicit workflow (entry card), start given, end missing -> yesterday default replaced
-    events = await chat(client, "帮我导出 AS01 的数据", workflow="monitoring_report")
-    result = next(d for k, d in events if k == "result")
-    assert result["type"] == "report" and result["download_url"].startswith("/api/v1/reports/")
-    assert result["download_url"] in events[-1][1]["message"]["content"]
-    path = result["download_url"].removeprefix("/api/v1")
-    r = await client.get(path, headers=CLIENT_A)
-    assert r.status_code == 200 and r.headers["content-type"].startswith(
-        "application/vnd.openxmlformats")
-    wb = load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["报表说明", "监测统计", "数据质量"]
-    rows = list(wb["监测统计"].iter_rows(values_only=True))
-    assert rows[0][:6] == ("站点", "站点名称", "设备", "指标", "单位", "时间")
-    assert {row[2] for row in rows[1:]} == {"AS01-DET-01", "AS01-BAT-01"}
-    assert all(row[6] is None or round(row[6], 2) == row[6] for row in rows[1:])  # 2 decimals
-    info = dict(wb["报表说明"].iter_rows(values_only=True))
-    assert info["保留小数位"] == 2 and info["统计口径"] == "小时值"
-    listed = (await client.get("/reports", headers=CLIENT_A)).json()
-    assert [x["report_id"] for x in listed] == [result["report_id"]]
-    assert (await client.get(path, headers={"X-Client-Id": "browser-b"})).status_code == 404
-    assert (await client.get(path)).status_code == 404  # anonymous
 
 
 async def test_dose_assessment_needs_a_station(make_client):
@@ -140,7 +114,7 @@ async def test_client_identity_and_claim(make_client):
                               headers=CLIENT_A)).status_code == 403
     r = await client.post("/sessions/claim", json={"client_id": "browser-a"},
                           headers={"X-User-Id": "zhang.san"})
-    assert r.json() == {"sessions": 1, "reports": 0}
+    assert r.json() == {"sessions": 1}
     assert (await client.get("/sessions", headers=CLIENT_A)).json() == []
     assert [s["title"] for s in (await client.get("/sessions", headers={
         "X-User-Id": "zhang.san"})).json()] == ["问题一"]
@@ -164,3 +138,16 @@ async def test_heartbeat():
 
     out = [x async for x in _with_heartbeat(slow(), 0.1)]
     assert out[0] == "a" and out[-1] == "b" and ": ping\n\n" in out
+
+
+async def test_system_info_for_one_station_does_not_claim_full_site(make_client):
+    client, llm = await make_client([
+        params(site_ids=["AS01"]),
+        AIMessage(content="AS01 当前运行正常 [1]。")])
+    events = await chat(client, "AS01 现在运行状态怎么样")
+    result = next(d for k, d in events if k == "result")
+    assert result["counts"]["total"] == 1
+    done = events[-1][1]
+    assert done["message"]["citations"][0]["title"] == "站点运行状态"
+    facts = llm.calls[-1]["messages"][-1].content
+    assert '"AS01"' in facts and "只有一个站点时" in llm.calls[-1]["messages"][0].content

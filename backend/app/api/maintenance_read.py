@@ -14,22 +14,80 @@ from app.maintenance.events import _shift_window
 router = APIRouter(prefix="/maintenance", tags=["maintenance"])
 
 
+def _optional_dt(value: str | None) -> datetime | None:
+    """Empty query values from generated clients mean “not supplied”."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(422, f"invalid datetime: {value}") from exc
+    if parsed.tzinfo is None:
+        raise HTTPException(422, "datetime must include a time zone")
+    return parsed
+
+
 def _iso(value: datetime) -> str:
     """All read API timestamps use UTC; the frontend converts to the local display zone."""
     return value.astimezone(UTC).isoformat()
 
 
-def _event_out(event: CachedEvent) -> dict:
+def _work_order_out(wo) -> dict | None:
+    """A read-only snapshot of the main server's work-order copy for an event."""
+    if wo is None:
+        return None
+    review = wo.review
+    return {"status": wo.status,
+            "review_outcome": review.outcome if review else None,
+            "reviewed_at": _iso(review.reviewed_at) if review else None,
+            "archived_at": _iso(review.archived_at) if review and review.archived_at else None,
+            "updated_at": _iso(wo.updated_at) if wo.updated_at else None,
+            "received_at": _iso(wo.received_at) if wo.received_at else None}
+
+
+async def _work_order_state(r: Resources, event_id: str) -> dict | None:
+    try:
+        return _work_order_out(await r.work_orders.get(event_id))
+    except Exception:
+        return None
+
+
+async def _work_order_states(r: Resources, event_ids: list[str]) -> dict[str, dict | None]:
+    """Batch variant for list endpoints: one work-order query per request, not per event."""
+    unique = list(dict.fromkeys(event_ids))
+    if not unique:
+        return {}
+    try:
+        work_orders = await r.work_orders.get_many(unique)
+    except Exception:
+        return {event_id: None for event_id in unique}
+    return {event_id: _work_order_out(work_orders.get(event_id)) for event_id in unique}
+
+
+def _handled(state: dict | None) -> bool:
+    return bool(state and (state.get("status") == "confirmed"
+                           or state.get("review_outcome")
+                           or state.get("archived_at")))
+
+
+def _event_out(event: CachedEvent, work_order: dict | None = None) -> dict:
     return {**event.result, "batch_id": event.batch_id, "event_id": event.event_id,
             "site_id": event.site_id, "equipment_id": event.equipment_id,
             "risk_type": event.risk_type, "health_level": event.health_level,
             "start": _iso(event.start_time), "end": _iso(event.end_time),
             "open_at_start": event.open_at_start, "open_at_end": event.open_at_end,
-            "comparisons": event.comparisons}
+            "comparisons": event.comparisons, "work_order": work_order}
 
 
-def _batch_out(batch: BatchRecord, site_id: str | None = None) -> dict:
-    events = [e for e in batch.events if site_id is None or e.site_id == site_id]
+async def _batch_out(r: Resources, batch: BatchRecord, site_id: str | None = None,
+                     include_handled: bool = False) -> dict:
+    selected = [e for e in batch.events if site_id is None or e.site_id == site_id]
+    states = await _work_order_states(r, [e.event_id for e in selected])
+    events = []
+    for event in selected:
+        state = states.get(event.event_id)
+        if include_handled or not _handled(state):
+            events.append(_event_out(event, state))
     return {"batch_id": batch.batch_id,
             "window": {"start": _iso(batch.window_start), "end": _iso(batch.window_end)},
             "data_cutoff": _iso(batch.data_cutoff) if batch.data_cutoff else None,
@@ -37,24 +95,21 @@ def _batch_out(batch: BatchRecord, site_id: str | None = None) -> dict:
             "versions": batch.versions, "error": batch.error,
             "created_at": _iso(batch.created_at),
             "completed_at": _iso(batch.completed_at) if batch.completed_at else None,
-            "is_stale": False, "events": [_event_out(e) for e in events]}
-
-
-def _check_aware(*values: datetime | None) -> None:
-    for v in values:
-        if v is not None and v.tzinfo is None:
-            raise HTTPException(422, "window times must include a time zone")
+            "is_stale": False, "events": events}
 
 
 @router.get("/batches/latest")
 async def latest_batch(site_id: str | None = None,
-                       window_start: datetime | None = Query(None),
-                       window_end: datetime | None = Query(None),
+                       window_start: str | None = Query(None),
+                       window_end: str | None = Query(None),
                        allow_stale: bool = Query(False),
+                       include_handled: bool = Query(False),
                        r: Resources = Depends(get_resources)):
     """Newest ready/partial batch. A requested window that does not match gives 409
     `batch_stale` unless `allow_stale=true`."""
-    _check_aware(window_start, window_end)
+    site_id = site_id or None
+    window_start = _optional_dt(window_start)
+    window_end = _optional_dt(window_end)
     batch = await r.maintenance_cache.latest_batch()
     latest_any = await r.maintenance_cache.latest_any()
     newer_attempt = latest_any is not None and \
@@ -83,7 +138,7 @@ async def latest_batch(site_id: str | None = None,
                           "start": _iso(batch.window_start),
                           "end": _iso(batch.window_end),
                           "status": batch.status}})
-    out = _batch_out(batch, site_id)
+    out = await _batch_out(r, batch, site_id, include_handled)
     out["is_stale"] = mismatch or newer_attempt
     if latest_any is not None and latest_any.batch_id != batch.batch_id:
         out["latest_attempt"] = {"batch_id": latest_any.batch_id,
@@ -95,11 +150,13 @@ async def latest_batch(site_id: str | None = None,
 
 @router.get("/batches/{batch_id}")
 async def get_batch(batch_id: str, site_id: str | None = None,
+                    include_handled: bool = Query(False),
                     r: Resources = Depends(get_resources)):
+    site_id = site_id or None
     batch = await r.maintenance_cache.get_batch(batch_id)
     if batch is None:
         raise HTTPException(404, detail={"code": "batch_not_found", "batch_id": batch_id})
-    return _batch_out(batch, site_id)
+    return await _batch_out(r, batch, site_id, include_handled)
 
 
 async def _series(r: Resources, site: str, equipment: str, start: datetime,
@@ -120,27 +177,37 @@ async def _series(r: Resources, site: str, equipment: str, start: datetime,
 
 @router.get("/events")
 async def list_events(batch_id: str | None = None, site_id: str | None = None,
-                      start: datetime | None = Query(None), end: datetime | None = Query(None),
+                      start: str | None = Query(None), end: str | None = Query(None),
                       limit: int = Query(200, ge=1, le=1000),
                       offset: int = Query(0, ge=0),
+                      include_handled: bool = Query(False),
                       r: Resources = Depends(get_resources)):
     """Event list for the monitoring page (no curves; use /events/{event_id} for detail)."""
-    _check_aware(start, end)
+    site_id = site_id or None
+    start = _optional_dt(start)
+    end = _optional_dt(end)
     batch = await r.maintenance_cache.get_batch(batch_id) if batch_id \
         else await r.maintenance_cache.latest_batch()
     if batch is None:
         raise HTTPException(404, detail={"code": "batch_not_found" if batch_id
                                          else "batch_not_ready"})
-    events = [e for e in batch.events
-              if (site_id is None or e.site_id == site_id)
-              and (start is None or e.end_time >= start)
-              and (end is None or e.start_time <= end)]
-    events.sort(key=lambda e: e.start_time, reverse=True)
+    selected = [e for e in batch.events
+                if (site_id is None or e.site_id == site_id)
+                and (start is None or e.end_time >= start)
+                and (end is None or e.start_time <= end)]
+    states = await _work_order_states(r, [e.event_id for e in selected])
+    events = []
+    for event in selected:
+        state = states.get(event.event_id)
+        if include_handled or not _handled(state):
+            events.append((event, state))
+    events.sort(key=lambda pair: pair[0].start_time, reverse=True)
+    page = events[offset:offset + limit]
     return {"batch_id": batch.batch_id,
             "window": {"start": _iso(batch.window_start),
                        "end": _iso(batch.window_end)},
             "status": batch.status, "total": len(events),
-            "events": [_event_out(e) for e in events[offset:offset + limit]]}
+            "events": [_event_out(e, state) for e, state in page]}
 
 
 @router.get("/events/{event_id}")
@@ -149,7 +216,7 @@ async def get_event(event_id: str, r: Resources = Depends(get_resources)):
     event = await r.maintenance_cache.get_event(event_id)
     if event is None:
         raise HTTPException(404, detail={"code": "event_not_found", "event_id": event_id})
-    out = _event_out(event)
+    out = _event_out(event, await _work_order_state(r, event.event_id))
     out["context_series"] = None
     out["incident_series"] = None
     out["comparison_series"] = None

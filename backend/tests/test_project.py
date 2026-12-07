@@ -13,7 +13,8 @@ ENV = BASE_DIR / ".env.example"
 
 
 def test_env_example_documents_every_setting():
-    documented = set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]+)=", ENV.read_text(), re.M))
+    documented = set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]+)=",
+                                ENV.read_text(encoding="utf-8"), re.M))
     missing = []
     for name, f in Settings.model_fields.items():
         alias = f.validation_alias

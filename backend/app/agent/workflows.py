@@ -1,6 +1,5 @@
-"""The assistant's four preset workflows (docs/原型/打开工作站.html, 智能助手首页):
+"""The assistant's three preset workflows (docs/原型/打开工作站.html, 智能助手首页):
 
-  monitoring_report     生成监测报表      自选历史数据、统计口径与文件内容 -> Excel (3 sheets)
   system_info           MES 系统信息      全网站点、运行状态与监测数据
   dose_assessment       剂量率评估        某站某时段，对比上月与去年同期
   maintenance_advice    全站维修建议      逐站分析设备健康，给出维修建议与优先级
@@ -19,20 +18,13 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.agent.reports import REPORT_METRICS, ReportParams, build_report
-from app.stations.model import METRIC_LABELS, Metric, Station
+from app.stations.model import Station
 from app.timeseries.iotdb import TimeSeriesError
 
 logger = logging.getLogger(__name__)
 
 GENERAL = "general"
 WORKFLOWS: dict[str, dict] = {
-    "monitoring_report": {
-        "title": "生成监测报表", "description": "自选历史数据、统计口径与文件内容",
-        # "表格" alone also appears in questions such as “为什么不是表格”; only export
-        # phrases should route to the Excel-report workflow.
-        "keywords": ["报表", "导出", "excel", "Excel", "生成表格", "导出表格",
-                     "表格报表", "下载数据"]},
     "system_info": {
         "title": "MES 系统信息", "description": "查看全网站点、运行状态与监测数据",
         "keywords": ["系统信息", "全网站点", "站点列表", "运行状态", "在线情况", "哪些站点",
@@ -115,12 +107,10 @@ async def extract(llm, text: str, history: list[str], stations: list[Station], n
     """Parameters from the question: model JSON first, regular expressions as fallback.
     Everything is validated afterwards by the workflow."""
     sites = ", ".join(f"{s.station_id} {s.name}" for s in stations)
-    metrics = ", ".join(f"{m.value}（{METRIC_LABELS[m]}）" for m in REPORT_METRICS)
     prompt = (f"从用户问题中提取参数。当前时间 {now.astimezone(tz):%Y-%m-%d %H:%M}（{tz.key}）。"
-              f"可选站点：{sites}。可选指标：{metrics}。只输出 JSON："
+              f"可选站点：{sites}。只输出 JSON："
               '{"site_ids": [], "start": "YYYY-MM-DD HH:MM 或 null", "end": "YYYY-MM-DD HH:MM '
-              '或 null", "metrics": [], "unit": "µGy/h 或 nGy/h 或 null", "decimals": "整数或 '
-              'null", "granularity": "hour 或 day 或 null"}。未提及的参数填 null 或空列表，不要猜测。')
+              '或 null"}。未提及的参数填 null 或空列表，不要猜测。')
     out: dict = {}
     try:
         reply = await llm.bind(response_format={"type": "json_object"}).ainvoke(
@@ -145,17 +135,6 @@ async def extract(llm, text: str, history: list[str], stations: list[Station], n
         rng = _range_from_text(text, now, tz)
         if rng:
             params["start"], params["end"] = rng
-    params["metrics"] = [m for m in (out.get("metrics") or [])
-                         if m in {x.value for x in REPORT_METRICS}]
-    params["unit"] = out.get("unit") if out.get("unit") in ("µGy/h", "nGy/h") else \
-        ("nGy/h" if "nGy" in text else None)
-    try:
-        params["decimals"] = max(0, min(6, int(out["decimals"]))) \
-            if out.get("decimals") not in (None, "null") else None
-    except (TypeError, ValueError):
-        params["decimals"] = None
-    params["granularity"] = out.get("granularity") if out.get("granularity") in \
-        ("hour", "day") else ("day" if "日统计" in text or "日值" in text else None)
     return params
 
 
@@ -204,7 +183,7 @@ async def system_info(ctx, sites: list[str]) -> tuple[str, dict | None]:
                      "电池电压": volt["value"] if volt else None, "通讯时间": last,
                      "阈值": f"{st.dose_l1}/{st.dose_l2}" if st.dose_configured else "未配置"})
     body = json.dumps({"汇总": counts, "站点": rows}, ensure_ascii=False, default=str)
-    return ctx.cite({"kind": "data", "title": "全网站点运行状态", "source": "IoTDB + 站点目录"},
+    return ctx.cite({"kind": "data", "title": "站点运行状态", "source": "IoTDB + 站点目录"},
                     body), {"type": "system_info", "counts": counts}
 
 
@@ -292,44 +271,4 @@ async def maintenance_advice(ctx, sites: list[str], start: datetime, end: dateti
         {"type": "maintenance_advice", "counts": counts}
 
 
-async def monitoring_report(ctx, p: dict) -> tuple[str, dict | None]:
-    stations = [s for s in await ctx.stations.stations.all() if s.station_id in p["site_ids"]]
-    params = ReportParams(site_ids=[s.station_id for s in stations], start=p["start"],
-                          end=p["end"], metrics=p["metrics"], unit=p["unit"],
-                          decimals=p["decimals"], granularity=p["granularity"])
-    try:
-        summary = await build_report(params, stations, ctx.stations.store, ctx.settings.reports_dir,
-                                     ctx.user_id, ctx.session_id, ctx.tz)
-    except TimeSeriesError as exc:
-        return f"时序数据库不可用：{exc}", None
-    await ctx.reports.add(summary.record)
-    rec = summary.record
-    url = f"/api/v1/reports/{rec.report_id}/download"
-    body = json.dumps({"报表": rec.title, "文件": rec.file_name, "统计行数": rec.row_count,
-                       "工作表": ["报表说明", "监测统计", "数据质量"],
-                       "统计摘要": summary.stats, "数据质量": summary.quality},
-                      ensure_ascii=False, default=str)
-    return ctx.cite({"kind": "data", "title": rec.title, "source": "IoTDB（统计由程序生成）",
-                     "time_range": f"{params.start.isoformat()}/{params.end.isoformat()}"},
-                    body), {"type": "report", "report_id": rec.report_id, "title": rec.title,
-                            "file_name": rec.file_name, "download_url": url,
-                            "row_count": rec.row_count, "size_bytes": rec.size_bytes}
-
-
-def report_defaults(p: dict, stations: list[Station], now: datetime, tz, max_days: int) -> dict:
-    today = now.astimezone(tz).date()
-    p = dict(p)
-    p["site_ids"] = p["site_ids"] or [s.station_id for s in stations]
-    if not p.get("start") or not p.get("end"):
-        p["start"] = datetime.combine(today - timedelta(days=1), time(0), tz)
-        p["end"] = datetime.combine(today, time(0), tz)
-    p["end"] = min(p["end"], now)
-    if p["end"] - p["start"] > timedelta(days=max_days):
-        p["start"] = p["end"] - timedelta(days=max_days)
-    p["metrics"] = [Metric(m) for m in p.get("metrics") or [Metric.DOSE_RATE]]
-    p["unit"] = p.get("unit") or "µGy/h"
-    p["decimals"] = 3 if p.get("decimals") is None else p["decimals"]
-    p["granularity"] = p.get("granularity") or \
-        ("day" if p["end"] - p["start"] > timedelta(days=3) else "hour")
-    return p
 

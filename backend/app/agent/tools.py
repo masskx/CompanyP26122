@@ -25,7 +25,6 @@ from app.stations.service import StationNotFound, StationService
 from app.timeseries.iotdb import TimeSeriesError
 
 if TYPE_CHECKING:
-    from app.agent.reports import ReportStore
     from app.maintenance.service import MaintenanceService
 
 
@@ -34,7 +33,6 @@ class TurnContext:
     stations: StationService
     maintenance: "MaintenanceService"
     work_orders: WorkOrderStore
-    reports: "ReportStore"
     settings: Settings
     retriever: Retriever | None = None
     user_id: str = "anonymous"

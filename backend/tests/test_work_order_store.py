@@ -1,12 +1,11 @@
-"""Work-order copy and report-record stores: memory always, openGauss when
-OPENGAUSS_TEST_DSN is set (rows created by the test are removed)."""
+"""Work-order copy store: memory always, openGauss when OPENGAUSS_TEST_DSN is set
+(rows created by the test are removed)."""
 
 import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.agent.reports import MemoryReportStore, ReportRecord
 from app.db.work_orders import MemoryWorkOrderStore, Review, WorkOrder
 
 pytestmark = pytest.mark.anyio
@@ -15,15 +14,14 @@ T0 = datetime(2026, 10, 15, 2, 0, tzinfo=UTC)
 
 
 @pytest.fixture(params=["memory", "opengauss"])
-async def stores(request):
+async def work_order_store(request):
     if request.param == "memory":
-        yield MemoryWorkOrderStore(), MemoryReportStore()
+        yield MemoryWorkOrderStore()
         return
     if not DSN:
         pytest.skip("OPENGAUSS_TEST_DSN not set")
     import psycopg
 
-    from app.agent.reports import PgReportStore
     from app.db.migrate import migrate
     from app.db.pool import PgPool
     from app.db.work_orders import PgWorkOrderStore
@@ -33,11 +31,10 @@ async def stores(request):
     def cleanup():
         with psycopg.connect(DSN, autocommit=True) as c:
             c.execute("DELETE FROM maintenance_work_order WHERE event_id LIKE 'tst-%%'")
-            c.execute("DELETE FROM assistant_report WHERE report_id LIKE 'tst-%%'")
 
     cleanup()
     pool = PgPool(DSN)
-    yield PgWorkOrderStore(pool), PgReportStore(pool)
+    yield PgWorkOrderStore(pool)
     await pool.close()
     cleanup()
 
@@ -52,8 +49,8 @@ def order(i: int, **kw) -> WorkOrder:
         "updated_at": T0 + timedelta(hours=i), **kw})
 
 
-async def test_work_orders(stores):
-    wo, _ = stores
+async def test_work_orders(work_order_store):
+    wo = work_order_store
     await wo.ping()
     assert await wo.upsert(order(1)) == "created"
     assert await wo.upsert(order(2)) == "created"
@@ -69,6 +66,11 @@ async def test_work_orders(stores):
     assert [w.event_id for w in items if w.event_id.startswith("tst-")] == ["tst-2", "tst-1"]
     assert await wo.list("AS02", "AS02-BAT-01", T0 + timedelta(hours=2), None, 10, 0) != []
     assert await wo.get("tst-404") is None
+
+    many = await wo.get_many(["tst-1", "tst-2", "tst-404", "tst-1"])
+    assert set(many) == {"tst-1", "tst-2"}
+    assert many["tst-1"].status == "confirmed"
+    assert await wo.get_many([]) == {}
 
 
 def review(outcome: str, at: datetime, archived: datetime | None = None, **kw) -> Review:
@@ -86,8 +88,8 @@ async def count_rows(wo, event_id: str) -> int:
                          (event_id,)).fetchone()[0]
 
 
-async def test_set_review(stores):
-    wo, _ = stores
+async def test_set_review(work_order_store):
+    wo = work_order_store
     assert await wo.upsert(order(5)) == "created"
     t1 = T0 + timedelta(days=1)
     before = datetime.now(UTC)
@@ -116,16 +118,3 @@ async def test_set_review(stores):
     assert (await wo.get("tst-5")).review == again
     assert await wo.set_review("tst-404", again, "confirmed", t2) == "not_found"
     assert await wo.get("tst-404") is None
-
-
-async def test_report_records(stores):
-    _, reports = stores
-    rec = ReportRecord(report_id="tst-r1", user_id="client:abc", session_id=None, title="t",
-                       params={"site_ids": ["AS01"]}, file_name="r.xlsx", size_bytes=10,
-                       row_count=2, created_at=T0)
-    await reports.add(rec)
-    assert (await reports.get("client:abc", "tst-r1")).params == {"site_ids": ["AS01"]}
-    assert await reports.get("someone", "tst-r1") is None
-    assert await reports.reassign("client:abc", "zhang.san") >= 1
-    assert [r.report_id for r in await reports.list("zhang.san", 10, 0)
-            if r.report_id.startswith("tst-")] == ["tst-r1"]

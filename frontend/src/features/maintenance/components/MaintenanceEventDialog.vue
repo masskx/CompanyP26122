@@ -7,10 +7,10 @@ import {
   type MaintenanceEvent,
 } from '../types'
 import { formatDateTime } from '../utils'
-import AiAnalysisPanel from './AiAnalysisPanel.vue'
 import BackupDataPanel from './BackupDataPanel.vue'
 import DetectorDataPanel from './DetectorDataPanel.vue'
-import EventConfirmation from './EventConfirmation.vue'
+import EventIdDisplay from './EventIdDisplay.vue'
+import MaintenanceResultWorkspace from './MaintenanceResultWorkspace.vue'
 
 const props = defineProps<{
   event: MaintenanceEvent
@@ -68,9 +68,9 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <div class="event-dialog__meta">
-                <span>
-                  <small>事件编号</small>
-                  {{ event.eventNumber }}
+                <span class="event-dialog__id">
+                  <small>事件 ID</small>
+                  <EventIdDisplay :id="event.id" :truncate="false" />
                 </span>
                 <span>
                   <small>站点</small>
@@ -115,40 +115,39 @@ onBeforeUnmount(() => {
           <div class="analysis-view">
             <section class="analysis-section">
               <div class="data-panels">
+                <div
+                  v-if="maintenance.detailLoading"
+                  class="detail-placeholder"
+                >
+                  正在读取同比环比数据…
+                </div>
+                <div
+                  v-else-if="maintenance.detailError"
+                  class="detail-placeholder detail-placeholder--error"
+                >
+                  <strong>分析详情加载失败</strong>
+                  <span>{{ maintenance.detailError }}</span>
+                </div>
                 <BackupDataPanel
-                  v-if="event.equipmentType === 'backup_power'"
+                  v-else-if="
+                    event.equipmentType === 'backup_power' && event.backupTrend
+                  "
                   :trend="event.backupTrend"
+                  :health-level="event.healthLevel"
                 />
                 <DetectorDataPanel
-                  v-else-if="event.equipmentType === 'detector'"
+                  v-else-if="
+                    event.equipmentType === 'detector' && event.detectorTrend
+                  "
                   :trend="event.detectorTrend"
                 />
+                <div v-else class="detail-placeholder">
+                  当前事件没有可绘制的趋势数据
+                </div>
               </div>
             </section>
 
-            <div class="analysis-workspace" :data-status="event.status">
-              <section class="analysis-section analysis-section--ai">
-                <header class="section-heading section-heading--ai">
-                  <div>
-                    <h3 id="ai-analysis-title">AI 综合分析</h3>
-                  </div>
-                </header>
-
-                <AiAnalysisPanel
-                  class="ai-analysis-body"
-                  :analysis="event.aiAnalysis"
-                />
-              </section>
-
-              <div
-                class="confirmation-column"
-                :class="{
-                  'confirmation-column--sticky': event.status === 'pending',
-                }"
-              >
-                <EventConfirmation :event="event" />
-              </div>
-            </div>
+            <MaintenanceResultWorkspace :event="event" />
           </div>
         </div>
       </section>
@@ -163,16 +162,17 @@ onBeforeUnmount(() => {
   inset: 0;
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: 12px;
   background: rgb(4 25 43 / 56%);
   backdrop-filter: blur(3px);
 }
 
 .event-dialog {
   display: flex;
-  width: 1080px;
+  width: min(1320px, 100%);
+  height: min(1000px, calc(100dvh - 24px));
   max-width: 100%;
-  max-height: min(920px, calc(100vh - 40px));
+  max-height: calc(100dvh - 24px);
   flex-direction: column;
   overflow: hidden;
   border: 1px solid rgb(255 255 255 / 48%);
@@ -184,7 +184,7 @@ onBeforeUnmount(() => {
 .event-dialog__header {
   position: relative;
   flex: none;
-  padding: 13px 68px 11px 22px;
+  padding: 10px 64px 9px 18px;
   border-bottom: 1px solid #e2eaf0;
   background: #fff;
 }
@@ -201,7 +201,7 @@ onBeforeUnmount(() => {
 .event-dialog__title-row h2 {
   margin: 0;
   color: #173e5c;
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 680;
   letter-spacing: 0.1px;
   line-height: 1.4;
@@ -221,27 +221,33 @@ onBeforeUnmount(() => {
 .event-dialog__meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
-  margin-top: 7px;
+  gap: 5px 18px;
+  margin-top: 5px;
   color: #405f76;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
-.event-dialog__meta span {
+.event-dialog__meta > span {
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
 }
 
+.event-dialog__meta > .event-dialog__id {
+  min-width: 0;
+  flex: 1 1 100%;
+  align-items: center;
+}
+
 .event-dialog__meta small {
   color: #65798b;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .event-dialog__close {
   position: absolute;
-  top: 12px;
-  right: 16px;
+  top: 8px;
+  right: 13px;
   display: grid;
   width: 40px;
   height: 40px;
@@ -277,7 +283,7 @@ onBeforeUnmount(() => {
 .risk-tag,
 .status-tag {
   display: inline-flex;
-  padding: 5px 9px;
+  padding: 4px 8px;
   border-radius: 6px;
   background: #fff4dd;
   color: #94600b;
@@ -306,8 +312,10 @@ onBeforeUnmount(() => {
 }
 
 .event-dialog__body {
-  overflow-y: auto;
-  padding: 16px 20px 18px;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  padding: 12px 16px 14px;
   background: #f4f8fb;
   scrollbar-color: #b9cbd8 transparent;
   scrollbar-width: thin;
@@ -315,107 +323,63 @@ onBeforeUnmount(() => {
 
 .analysis-view {
   display: grid;
-  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: minmax(260px, 1fr) 230px;
+  gap: 10px;
 }
 
 .analysis-section {
   display: grid;
+  min-height: 0;
   gap: 8px;
-}
-
-.section-heading {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 2px;
-}
-
-.section-heading > div {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-}
-
-.section-heading h3 {
-  margin: 0;
-  color: #244b69;
-  font-size: 17px;
-  font-weight: 650;
-  line-height: 1.4;
-}
-
-.section-heading--ai {
-  align-items: center;
 }
 
 .data-panels {
   display: grid;
+  height: 100%;
+  min-height: 0;
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
 }
 
-.analysis-workspace {
+.detail-placeholder {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(360px, 0.85fr);
-  gap: 16px;
-  align-items: stretch;
-}
-
-.analysis-section--ai,
-.confirmation-column {
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid #dce7ef;
+  min-height: 220px;
+  place-content: center;
+  gap: 8px;
+  border: 1px dashed #d6e2eb;
   border-radius: 12px;
-  background: #fff;
+  background: #f8fbfd;
+  color: #667d8f;
+  font-size: 13px;
+  text-align: center;
 }
 
-.analysis-section--ai {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-  flex-direction: column;
-  gap: 10px;
+.detail-placeholder--error {
+  border-color: #ebc9ce;
+  background: #fff8f9;
+  color: #a14352;
 }
 
-.confirmation-column {
-  display: flex;
-  height: 100%;
-  min-height: 0;
+.detail-placeholder strong,
+.detail-placeholder span {
+  display: block;
 }
 
-.confirmation-column--sticky {
-  position: sticky;
-  top: 0;
-  max-height: calc(100vh - 180px);
-}
-
-.confirmation-column > * {
-  width: 100%;
-}
-
-.ai-analysis-body {
-  min-height: 0;
-  flex: 1;
-}
-
-@media (max-width: 1080px) {
-  .analysis-workspace {
-    grid-template-columns: 1fr;
-  }
-
-  .analysis-section--ai,
-  .confirmation-column {
+@media (max-width: 860px), (max-height: 650px) {
+  .event-dialog {
     height: auto;
-    position: static;
-    max-height: none;
+    max-height: calc(100dvh - 24px);
   }
 
-  .ai-analysis-body {
-    flex: none;
+  .event-dialog__body {
+    overflow-y: auto;
+  }
+
+  .analysis-view {
+    height: auto;
+    grid-template-rows: auto auto;
   }
 }
 
@@ -425,7 +389,7 @@ onBeforeUnmount(() => {
   }
 
   .event-dialog {
-    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
   }
 
   .event-dialog__header,
@@ -459,17 +423,6 @@ onBeforeUnmount(() => {
     align-items: flex-start;
     flex-direction: column;
     gap: 6px;
-  }
-
-  .section-heading {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 9px;
-  }
-
-  .analysis-section--ai,
-  .confirmation-column {
-    padding: 15px;
   }
 
 }

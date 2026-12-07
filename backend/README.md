@@ -133,7 +133,7 @@ service), then `npm run dev` in `frontend/`.
 1. Pull, then re-copy `.env.example` to `.env`; MQTT topics, parser and settings changed.
 2. Run `pip install -e ".[dev,mqtt,docs]"`.
 3. Run `python scripts/init_db.py`. Migration 003 drops the version-0.3 tables
-   (`station_config`, `analysis_*`) and adds `maintenance_work_order`, `assistant_report` and
+   (`station_config`, `analysis_*`) and adds `maintenance_work_order` and
    `chat_session.workflow`.
 4. Replace the old IoTDB data, whose layout changed: run
    `python scripts/simulate.py --purge --yes`, then `python scripts/init_db.py --only iotdb`,
@@ -161,7 +161,7 @@ Everything is in `.env`; `.env.example` documents every setting.
 | MQTT | `MQTT_HOST`, `MQTT_TOPICS` (`ghmes/signal`), `MQTT_CLIENT_ID` (persistent session), `INGEST_PARSER=ghmes`, `INGEST_GHMES_FILE` (field mapping) |
 | LLM | `LLM_PROVIDER` = `none` / `deepseek` / `vllm`, `LLM_BASE_URL` (or `VLLM_BASE_URL`), `LLM_MODEL` (or `VLLM_MODEL_NAME`), `LLM_API_KEY` (or `DEEPSEEK_API`) |
 | Analysis | `ANALYSIS_WATERMARK_WAIT_SECONDS`, `MAINTENANCE_*` versions / narrator, rule parameters `ANALYSIS_*`, `MES_API_BASE_URL` (history) |
-| Assistant | `ASSISTANT_INTENT_MODEL`, `REPORTS_DIR`, `SSE_HEARTBEAT_SECONDS` |
+| Assistant | `ASSISTANT_INTENT_MODEL`, `SSE_HEARTBEAT_SECONDS` |
 | Knowledge | `EMBEDDING_PROVIDER`, `EMBEDDING_*`, `MILVUS_URI`, `KB_*`, `RERANK_*` |
 
 DeepSeek and the Zhipu API are public services. They are refused when `APP_ENV=production`;

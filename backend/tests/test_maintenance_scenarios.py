@@ -808,7 +808,7 @@ class _FakeNarrator:
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
 
-    async def narrate(self, evidence, candidates):
+    async def narrate(self, evidence, candidates, system=None):
         if self.fail:
             from app.maintenance.narrator import InvalidNarration
             raise InvalidNarration("模型不可用")
@@ -875,8 +875,9 @@ class _CaptureNarrator:
     def __init__(self) -> None:
         self.evidence = None
 
-    async def narrate(self, evidence, candidates):
+    async def narrate(self, evidence, candidates, system=None):
         self.evidence = evidence
+        self.system = system
         return "模型解释：电压异常，建议核查。", candidates[0], None
 
 
@@ -905,7 +906,8 @@ async def test_backup_explanation_receives_battery_judgement():
 
 @pytest.mark.anyio
 async def test_offline_does_not_merge_into_a_following_h1_event():
-    spans = [(T, T, 4), (T + timedelta(minutes=1), T + timedelta(minutes=5), H1)]
+    spans = [(T, T + timedelta(minutes=1), 4),
+             (T + timedelta(minutes=2), T + timedelta(minutes=5), H1)]
     batch, _ = await _run(_status_store("AS01", spans))
     events = _events(batch)
     assert len(events) == 2
@@ -914,3 +916,59 @@ async def test_offline_does_not_merge_into_a_following_h1_event():
     assert offline["event_code"] == "detector.offline"
     assert h1["event_code"] == "detector.status"
     assert offline["end"] < h1["start"]
+
+
+@pytest.mark.anyio
+async def test_single_sample_offline_is_ignored():
+    batch, _ = await _run(_status_store("AS01", [(T, T, 4)]))
+    assert _events(batch) == []
+
+
+@pytest.mark.anyio
+async def test_single_sample_comm_is_ignored():
+    batch, _ = await _run(_comm_store("AS01", (T, T)))
+    assert _events(batch) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("seed", range(20))
+async def test_random_status_scenarios_do_not_crash_or_duplicate_ids(seed):
+    import random
+
+    rng = random.Random(seed)
+    ts = MemoryTimeSeries()
+    dev = "AS01-DET-01"
+    t = START
+    code = 0
+    while t < END:
+        if rng.random() < 0.15:
+            code = rng.choice([0, 0, 0, H1, H2, FAULT, 4])
+        if rng.random() > 0.03:  # occasional data gap
+            ts.data.setdefault(("AS01", dev, "status"), {})[
+                int(t.timestamp() * 1000)] = float(code)
+            ts.data.setdefault(("AS01", dev, "dose_rate"), {})[
+                int(t.timestamp() * 1000)] = 0.1
+        t += timedelta(seconds=60)
+    batch, _ = await _run(ts)
+    assert batch.status in ("ready", "partial")
+    ids = [e.event_id for e in batch.events]
+    assert len(ids) == len(set(ids))
+    assert all(len(i) <= 64 for i in ids)
+    assert all(e.result.get("explanation") for e in batch.events)
+
+
+@pytest.mark.anyio
+async def test_offline_event_uses_offline_narration_rules():
+    ts = _status_store("AS01", [(T, T + timedelta(minutes=5), 4)])
+    s = _settings()
+    catalog = ActionCatalog.load(Path(s.maintenance_action_catalog_path))
+    narrator = _CaptureNarrator()
+    cache = MemoryMaintenanceCache()
+    service = BatchService(s, StationStore([_station("AS01")]), ts, cache, catalog,
+                           narrator=narrator)
+    batch = await service.run_window(START, END, data_cutoff=END, mqtt_watermark="1",
+                                     versions={"test": 1})
+    assert batch.events
+    assert narrator.system and "设备离线" in narrator.system
+    assert "duration_minutes" in narrator.evidence
+    assert narrator.evidence["duration_seconds"] > 0

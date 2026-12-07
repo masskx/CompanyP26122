@@ -45,6 +45,9 @@ class WorkOrderStore(Protocol):
     async def ping(self) -> None: ...
     async def upsert(self, wo: WorkOrder) -> str: ...
     async def get(self, event_id: str) -> WorkOrder | None: ...
+    async def get_many(self, event_ids: list[str]) -> dict[str, WorkOrder]:
+        """Work-order copies for several events in one round trip (list endpoints)."""
+        ...
     async def set_review(self, event_id: str, review: Review, status: str,
                          updated_at: datetime) -> str:
         """Replace the review only. "updated", "stale" (updated_at older than the stored one)
@@ -77,6 +80,10 @@ class MemoryWorkOrderStore:
 
     async def get(self, event_id: str) -> WorkOrder | None:
         return self.items.get(event_id)
+
+    async def get_many(self, event_ids: list[str]) -> dict[str, WorkOrder]:
+        wanted = set(event_ids)
+        return {event_id: wo for event_id, wo in self.items.items() if event_id in wanted}
 
     async def set_review(self, event_id: str, review: Review, status: str,
                          updated_at: datetime) -> str:
@@ -155,6 +162,19 @@ class PgWorkOrderStore:
                 f"SELECT {_COLS} FROM maintenance_work_order WHERE event_id = %s",
                 (event_id,))).fetchone()
         return _row(row) if row else None
+
+    async def get_many(self, event_ids: list[str]) -> dict[str, WorkOrder]:
+        """One IN query instead of N `get` calls. Event lists are capped at
+        MAINTENANCE_BATCH_MAX_EVENTS (1000), well below the placeholder limit."""
+        unique = list(dict.fromkeys(event_ids))
+        if not unique:
+            return {}
+        placeholders = ", ".join(["%s"] * len(unique))
+        async with await self._pool.connection() as conn:
+            rows = await (await conn.execute(
+                f"SELECT {_COLS} FROM maintenance_work_order "
+                f"WHERE event_id IN ({placeholders})", unique)).fetchall()
+        return {r["event_id"]: _row(r) for r in rows}
 
     async def set_review(self, event_id: str, review: Review, status: str,
                          updated_at: datetime) -> str:

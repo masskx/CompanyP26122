@@ -6,7 +6,20 @@ import {
   type AssistantStreamEvent,
 } from '../src/api/modules/assistant'
 import { SSEParser } from '../src/api/sse'
+import {
+  buildClipboardPayload,
+  copyMessageContent,
+} from '../src/features/assistant/clipboard'
+import {
+  assistantWorkDuration,
+  formatWorkDuration,
+} from '../src/features/assistant/duration'
 import { renderMarkdown } from '../src/features/assistant/markdown'
+import {
+  activeQuestionAt,
+  distanceFromBottom,
+  isNearBottom,
+} from '../src/features/assistant/scroll'
 
 describe('SSEParser', () => {
   it('handles events split across arbitrary CRLF chunks', () => {
@@ -225,5 +238,131 @@ describe('renderMarkdown', () => {
     expect(html).not.toContain('<iframe')
     expect(html).not.toContain('<img')
     expect(html).not.toContain('onerror')
+  })
+
+  it('wraps GFM tables in a keyboard-scrollable region', () => {
+    const html = renderMarkdown(
+      '| 站点 | 数值 |\n| :--- | ---: |\n| AS01 | 0.123 |',
+    )
+
+    expect(html).toContain('class="assistant-table-scroll"')
+    expect(html).toContain('role="region"')
+    expect(html).toContain('aria-label="数据表格，可横向滚动"')
+    expect(html).toContain('<table>')
+    expect(html).toContain('<th align="left">站点</th>')
+    expect(html).toContain('<td align="right">0.123</td>')
+  })
+})
+
+describe('assistant scroll helpers', () => {
+  it('measures the remaining scroll distance without negatives', () => {
+    expect(
+      distanceFromBottom({
+        clientHeight: 400,
+        scrollHeight: 1000,
+        scrollTop: 200,
+      }),
+    ).toBe(400)
+    expect(
+      distanceFromBottom({
+        clientHeight: 400,
+        scrollHeight: 1000,
+        scrollTop: 700,
+      }),
+    ).toBe(0)
+  })
+
+  it('only follows streaming output near the bottom', () => {
+    expect(
+      isNearBottom({
+        clientHeight: 400,
+        scrollHeight: 1000,
+        scrollTop: 560,
+      }),
+    ).toBe(true)
+    expect(
+      isNearBottom({
+        clientHeight: 400,
+        scrollHeight: 1000,
+        scrollTop: 420,
+      }),
+    ).toBe(false)
+  })
+
+  it('selects the latest user question above the viewport anchor', () => {
+    const positions = [
+      { id: 'q1', top: 80 },
+      { id: 'q2', top: 240 },
+      { id: 'q3', top: 460 },
+    ]
+
+    expect(activeQuestionAt(positions, 120)).toBe('q1')
+    expect(activeQuestionAt(positions, 300)).toBe('q2')
+    expect(activeQuestionAt(positions, 600)).toBe('q3')
+  })
+})
+
+describe('clipboard payload', () => {
+  it('keeps Markdown as plain text and adds safe rich text', () => {
+    const payload = buildClipboardPayload(
+      '| 站点 | 数值 |\n| --- | --- |\n| AS01 | 0.123 |',
+      true,
+    )
+
+    expect(payload.plain).toContain('| AS01 | 0.123 |')
+    expect(payload.html).toContain('<table>')
+    expect(payload.html).toContain('assistant-table-scroll')
+  })
+
+  it('writes plain fallback text and rejects empty content', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+
+    try {
+      await expect(copyMessageContent('复制内容')).resolves.toBe(true)
+      expect(writeText).toHaveBeenCalledWith('复制内容')
+      await expect(copyMessageContent('   ')).resolves.toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('assistant work duration', () => {
+  it('formats the recorded elapsed time', () => {
+    expect(formatWorkDuration(140)).toBe('2分钟 20秒')
+    expect(formatWorkDuration(9.4)).toBe('9秒')
+    expect(formatWorkDuration(null)).toBeNull()
+  })
+
+  it('falls back to persisted question and answer timestamps', () => {
+    const messages = [
+      {
+        id: 'u1',
+        role: 'user' as const,
+        content: '问题',
+        createdAt: '2026-12-04T08:00:00Z',
+      },
+      {
+        id: 'a1',
+        role: 'assistant' as const,
+        content: '回答',
+        createdAt: '2026-12-04T08:02:20Z',
+      },
+    ]
+
+    expect(assistantWorkDuration(messages, messages[1])).toBe(140)
+  })
+
+  it('prefers elapsedSeconds when streaming recorded it', () => {
+    const message = {
+      id: 'a1',
+      role: 'assistant' as const,
+      content: '回答',
+      createdAt: '2026-12-04T08:02:20Z',
+      elapsedSeconds: 12.4,
+    }
+
+    expect(assistantWorkDuration([message], message)).toBe(12.4)
   })
 })
